@@ -1,0 +1,6 @@
+{
+  "name": "UDSM Smart Attendance",
+  "description": "Smart Academic Presence Verification System using Facial Recognition and Campus Wi-Fi Authentication for the University of Dar es Salaam (CoICT).",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
