@@ -10,7 +10,6 @@ import {
   Wifi,
   FileText,
   Trash2,
-  Database,
   Play,
   Square,
   UserPlus,
@@ -19,6 +18,8 @@ import {
   Pencil,
   BookOpen,
   AlertCircle,
+  MapPin,
+  KeyRound,
 } from 'lucide-react';
 import { apiRequest, SUPER_ADMIN_EMAIL } from '../lib/api';
 import {
@@ -32,6 +33,7 @@ import {
   UserProfile,
   UserRole,
   Venue,
+  WifiNetwork,
 } from '../types/attendance';
 
 interface AdminConsoleViewProps {
@@ -103,16 +105,25 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState<'lecturer' | 'student' | 'admin'>('lecturer');
   const [newUserRegNo, setNewUserRegNo] = useState('');
+  const [newUserStaffId, setNewUserStaffId] = useState('');
   const [newUserProgramme, setNewUserProgramme] = useState('BSc in Computer Science');
   const [newUserYear, setNewUserYear] = useState('Year 3');
   const [creatingUser, setCreatingUser] = useState(false);
 
+  // Super Admin Email & Password Update State
+  const [credTarget, setCredTarget] = useState<UserProfile | null>(null);
+  const [credEmail, setCredEmail] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+  const [credConfirmPassword, setCredConfirmPassword] = useState('');
+  const [credError, setCredError] = useState<string | null>(null);
+  const [savingCreds, setSavingCreds] = useState(false);
+
   // Course (Lecture/Module) Add/Edit State
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
-  const [courseCode, setCourseCode] = useState('CS 341');
-  const [courseTitle, setCourseTitle] = useState('Artificial Intelligence & Pattern Recognition');
-  const [courseDept, setCourseDept] = useState('Computer Science & Engineering');
-  const [courseProg, setCourseProg] = useState('BSc in Computer Science');
+  const [courseCode, setCourseCode] = useState('');
+  const [courseTitle, setCourseTitle] = useState('');
+  const [courseDept, setCourseDept] = useState('');
+  const [courseProg, setCourseProg] = useState('');
   const [courseLecturerUid, setCourseLecturerUid] = useState('');
   const [courseLecturerName, setCourseLecturerName] = useState('');
   const [savingCourse, setSavingCourse] = useState(false);
@@ -122,8 +133,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [selectedVenueId, setSelectedVenueId] = useState('');
   const [sessionType, setSessionType] = useState<SessionType>('lecture');
-  const [sessionRoom, setSessionRoom] = useState('CoICT B302');
-  const [sessionSsid, setSessionSsid] = useState(settings.allowedSsids[0] || 'UDSM-CoICT-5GHz');
+  const [sessionRoom, setSessionRoom] = useState('');
+  const [sessionSsid, setSessionSsid] = useState('');
   const [sessionDate, setSessionDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [sessionStart, setSessionStart] = useState('08:00');
   const [sessionEnd, setSessionEnd] = useState('10:00');
@@ -136,22 +147,34 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   // Venue Add/Edit State
   const [editingVenueId, setEditingVenueId] = useState<string | null>(null);
   const [venueName, setVenueName] = useState('');
-  const [venueBuilding, setVenueBuilding] = useState('CoICT Block B');
-  const [venueZone, setVenueZone] = useState('CoICT Kijitonyama');
-  const [venueSsid, setVenueSsid] = useState(settings.allowedSsids[0] || 'UDSM-CoICT-5GHz');
+  const [venueBuilding, setVenueBuilding] = useState('');
+  const [venueZone, setVenueZone] = useState('');
+  const [venueSsid, setVenueSsid] = useState('');
   const [venueCapacity, setVenueCapacity] = useState(100);
   const [savingVenue, setSavingVenue] = useState(false);
 
-  // Settings & Seed State
+  // Settings & Registered Wi-Fi State
   const [campusName, setCampusName] = useState(settings.campusName);
-  const [ssidsText, setSsidsText] = useState(settings.allowedSsids.join(', '));
   const [radiusMeters, setRadiusMeters] = useState(settings.maxRadiusMeters);
   const [lateLecture, setLateLecture] = useState(settings.defaultLateLectureMin);
   const [lateTutorial, setLateTutorial] = useState(settings.defaultLateTutorialMin);
   const [latePractical, setLatePractical] = useState(settings.defaultLatePracticalMin);
   const [examThreshold, setExamThreshold] = useState(settings.examEligibilityThreshold);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [seedingDemo, setSeedingDemo] = useState(false);
+
+  const [wifiSsidInput, setWifiSsidInput] = useState('');
+  const [wifiLocationInput, setWifiLocationInput] = useState('');
+  const [wifiLatInput, setWifiLatInput] = useState(String(settings.coictLat));
+  const [wifiLngInput, setWifiLngInput] = useState(String(settings.coictLng));
+  const [wifiRadiusInput, setWifiRadiusInput] = useState(150);
+  const [savingWifi, setSavingWifi] = useState(false);
+  const [capturingWifiGps, setCapturingWifiGps] = useState(false);
+
+  // Two-step inline confirmation for bulk removal
+  const [confirmBulkAction, setConfirmBulkAction] = useState<
+    'students' | 'lecturers' | 'sessions' | 'venues' | 'wifi' | null
+  >(null);
+  const [bulkRemoving, setBulkRemoving] = useState(false);
 
   const notify = (text: string, tone: 'blue' | 'orange' = 'blue') => {
     setAdminBanner({ text, tone });
@@ -159,7 +182,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
   useEffect(() => {
     setCampusName(settings.campusName);
-    setSsidsText(settings.allowedSsids.join(', '));
     setRadiusMeters(settings.maxRadiusMeters);
     setLateLecture(settings.defaultLateLectureMin);
     setLateTutorial(settings.defaultLateTutorialMin);
@@ -405,14 +427,19 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 programme: newUserProgramme,
                 yearOfStudy: newUserYear,
               }
-            : {}),
+            : {
+                staffId: newUserStaffId.trim().toUpperCase(),
+              }),
         }),
       });
       setNewUserName('');
       setNewUserEmail('');
       setNewUserPassword('');
       setNewUserRegNo('');
-      notify(`Created active ${created.role} account for ${created.displayName} (${created.email}).`);
+      setNewUserStaffId('');
+      notify(
+        `Created active ${created.role} account for ${created.displayName} (${created.staffId || created.registrationNumber || created.email}).`
+      );
       await loadAdminCollections();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to create account.', 'orange');
@@ -462,13 +489,75 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
+  const openCredentialsModal = (targetUser: UserProfile) => {
+    setCredTarget(targetUser);
+    setCredEmail(targetUser.email);
+    setCredPassword('');
+    setCredConfirmPassword('');
+    setCredError(null);
+  };
+
+  const handleSaveUserCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credTarget || !isSuperAdmin) return;
+    setCredError(null);
+
+    const cleanEmail = credEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setCredError('Enter a valid email address.');
+      return;
+    }
+    if (credPassword.length > 0) {
+      if (credPassword.length < 6) {
+        setCredError('New password must be at least 6 characters.');
+        return;
+      }
+      if (credPassword !== credConfirmPassword) {
+        setCredError('Passwords do not match.');
+        return;
+      }
+    }
+
+    const emailChanged = cleanEmail !== credTarget.email.toLowerCase();
+    const passwordChanged = credPassword.length > 0;
+    if (!emailChanged && !passwordChanged) {
+      setCredError('Change the email address or enter a new password.');
+      return;
+    }
+
+    setSavingCreds(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; user: UserProfile }>(
+        `/api/admin/users/${credTarget.uid}/credentials`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            ...(emailChanged ? { email: cleanEmail } : {}),
+            ...(passwordChanged ? { password: credPassword } : {}),
+          }),
+        }
+      );
+      setCredTarget(null);
+      setCredPassword('');
+      setCredConfirmPassword('');
+      notify(
+        `Updated credentials for ${res.user.displayName} (${res.user.email}${passwordChanged ? ' · password reset' : ''}).`
+      );
+      await loadAdminCollections();
+    } catch (err) {
+      setCredError(err instanceof Error ? err.message : 'Unable to update credentials.');
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
   // ---------- COURSE (LECTURES/MODULES) HANDLERS ----------
   const resetCourseForm = () => {
     setEditingCourseId(null);
     setCourseCode('');
     setCourseTitle('');
-    setCourseDept('Computer Science & Engineering');
-    setCourseProg('BSc in Computer Science');
+    setCourseDept('');
+    setCourseProg('');
     setCourseLecturerUid('');
     setCourseLecturerName('');
   };
@@ -543,8 +632,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const resetSessionForm = () => {
     setEditingSessionId(null);
     setSessionType('lecture');
-    setSessionRoom(venuesList[0]?.name || 'CoICT B302');
-    setSessionSsid(venuesList[0]?.wifiSsid || settings.allowedSsids[0] || 'UDSM-CoICT-5GHz');
+    setSessionRoom(venuesList[0]?.name || '');
+    setSessionSsid(venuesList[0]?.wifiSsid || '');
     setSelectedVenueId(venuesList[0]?.id || '');
     setSessionDate(new Date().toISOString().slice(0, 10));
     setSessionStart('08:00');
@@ -662,9 +751,9 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
   const resetVenueForm = () => {
     setEditingVenueId(null);
     setVenueName('');
-    setVenueBuilding('CoICT Block B');
-    setVenueZone('CoICT Kijitonyama');
-    setVenueSsid(settings.allowedSsids[0] || 'UDSM-CoICT-5GHz');
+    setVenueBuilding('');
+    setVenueZone('');
+    setVenueSsid('');
     setVenueCapacity(100);
   };
 
@@ -728,17 +817,155 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
     }
   };
 
-  // ---------- SETTINGS & SEED ----------
-  const handleSeedCoictDataset = async () => {
-    setSeedingDemo(true);
+  // ---------- BULK REMOVAL HANDLERS ----------
+  const handleRemoveAllStudents = async () => {
+    setBulkRemoving(true);
     try {
-      await apiRequest('/api/admin/seed', { method: 'POST' });
-      notify('Populated default CoICT venues, courses, sessions, and sample students.');
+      const res = await apiRequest<{
+        removedOfficialCount: number;
+        removedUserAccounts: number;
+      }>('/api/official-students?removeUserAccounts=true', { method: 'DELETE' });
+      resetStudentForm();
+      setConfirmBulkAction(null);
+      notify(
+        `Removed all students (${res.removedOfficialCount} registrar records, ${res.removedUserAccounts} student accounts).`
+      );
       await Promise.all([loadAdminCollections(), onRefreshData()]);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to populate data.', 'orange');
+      notify(err instanceof Error ? err.message : 'Unable to remove all students.', 'orange');
     } finally {
-      setSeedingDemo(false);
+      setBulkRemoving(false);
+    }
+  };
+
+  const handleRemoveAllLecturers = async () => {
+    setBulkRemoving(true);
+    try {
+      const res = await apiRequest<{ removedCount: number }>('/api/admin/users?role=lecturer', {
+        method: 'DELETE',
+      });
+      setConfirmBulkAction(null);
+      notify(`Removed all lecturer accounts (${res.removedCount} removed).`);
+      await Promise.all([loadAdminCollections(), onRefreshData()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to remove all lecturers.', 'orange');
+    } finally {
+      setBulkRemoving(false);
+    }
+  };
+
+  const handleRemoveAllSessions = async () => {
+    setBulkRemoving(true);
+    try {
+      const res = await apiRequest<{ removedCount: number }>('/api/sessions', {
+        method: 'DELETE',
+      });
+      resetSessionForm();
+      setConfirmBulkAction(null);
+      notify(`Removed all sessions and linked attendance records (${res.removedCount} sessions removed).`);
+      await Promise.all([loadAdminCollections(), onRefreshData()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to remove all sessions.', 'orange');
+    } finally {
+      setBulkRemoving(false);
+    }
+  };
+
+  const handleRemoveAllVenues = async () => {
+    setBulkRemoving(true);
+    try {
+      const res = await apiRequest<{ removedCount: number }>('/api/venues', {
+        method: 'DELETE',
+      });
+      resetVenueForm();
+      setConfirmBulkAction(null);
+      notify(`Removed all campus venues (${res.removedCount} removed).`);
+      await Promise.all([loadAdminCollections(), onRefreshData()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to remove all venues.', 'orange');
+    } finally {
+      setBulkRemoving(false);
+    }
+  };
+
+  // ---------- WI-FI & SETTINGS ----------
+  const handleCaptureCurrentGpsForWifi = () => {
+    if (!('geolocation' in navigator)) {
+      notify('Device GPS geolocation is unavailable in this browser.', 'orange');
+      return;
+    }
+    setCapturingWifiGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setWifiLatInput(pos.coords.latitude.toFixed(6));
+        setWifiLngInput(pos.coords.longitude.toFixed(6));
+        setCapturingWifiGps(false);
+        notify('Captured current device GPS coordinates for the Wi-Fi access point.');
+      },
+      () => {
+        setCapturingWifiGps(false);
+        notify('Unable to read GPS location. Enter latitude/longitude manually or allow browser location.', 'orange');
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  };
+
+  const handleAddWifiNetwork = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWifi(true);
+    try {
+      const res = await apiRequest<{ wifi: WifiNetwork; settings: SystemSettings }>('/api/wifi', {
+        method: 'POST',
+        body: JSON.stringify({
+          ssid: wifiSsidInput.trim(),
+          locationName: wifiLocationInput.trim() || campusName.trim(),
+          latitude: Number(wifiLatInput),
+          longitude: Number(wifiLngInput),
+          radiusMeters: Number(wifiRadiusInput),
+        }),
+      });
+      onSettingsUpdated(res.settings);
+      setWifiSsidInput('');
+      setWifiLocationInput('');
+      notify(
+        `Added registered Wi-Fi ${res.wifi.ssid} (${res.wifi.locationName} · ${res.wifi.radiusMeters}m GPS radius).`
+      );
+      await loadAdminCollections();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to register Wi-Fi network.', 'orange');
+    } finally {
+      setSavingWifi(false);
+    }
+  };
+
+  const handleRemoveWifiNetwork = async (w: WifiNetwork) => {
+    try {
+      const res = await apiRequest<{ settings: SystemSettings }>(
+        `/api/wifi/${encodeURIComponent(w.id)}`,
+        { method: 'DELETE' }
+      );
+      onSettingsUpdated(res.settings);
+      notify(`Removed registered Wi-Fi ${w.ssid}. Students on this Wi-Fi can no longer check in.`);
+      await loadAdminCollections();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to remove Wi-Fi network.', 'orange');
+    }
+  };
+
+  const handleRemoveAllWifiNetworks = async () => {
+    setBulkRemoving(true);
+    try {
+      const res = await apiRequest<{ removedCount: number; settings: SystemSettings }>('/api/wifi', {
+        method: 'DELETE',
+      });
+      onSettingsUpdated(res.settings);
+      setConfirmBulkAction(null);
+      notify(`Removed all registered Wi-Fi networks (${res.removedCount} removed).`);
+      await loadAdminCollections();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Unable to remove all Wi-Fi networks.', 'orange');
+    } finally {
+      setBulkRemoving(false);
     }
   };
 
@@ -750,10 +977,6 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         method: 'PUT',
         body: JSON.stringify({
           campusName: campusName.trim(),
-          allowedSsids: ssidsText
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
           maxRadiusMeters: Number(radiusMeters),
           defaultLateLectureMin: Number(lateLecture),
           defaultLateTutorialMin: Number(lateTutorial),
@@ -762,7 +985,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         }),
       });
       onSettingsUpdated(updated);
-      notify('Saved campus Wi-Fi allowlist, geofence, and attendance policy thresholds.');
+      notify('Saved campus geofence and attendance policy thresholds.');
       await loadAdminCollections();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to save settings.', 'orange');
@@ -773,13 +996,13 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
   if (!isPrivileged) {
     return (
-      <div className="bg-white rounded-xl border border-slate-200 p-8 max-w-2xl mx-auto text-center space-y-3">
-        <h2 className="font-display text-xl font-bold text-[#0A0F1A]">
+      <div className="bg-[#1C0D06]/35 backdrop-blur-md rounded-2xl border border-white/20 p-8 max-w-2xl mx-auto text-center space-y-3 text-white">
+        <h2 className="font-display text-xl font-bold text-white">
           Administrator Privileges Required
         </h2>
-        <p className="text-sm text-slate-600 leading-relaxed">
+        <p className="text-sm text-slate-200 leading-relaxed">
           Full system administration—including adding and removing sessions, venues, students, courses, and lecturers—is restricted to Super Admin{' '}
-          <span className="font-mono-tabular font-semibold text-[#0A0F1A]">{SUPER_ADMIN_EMAIL}</span>{' '}
+          <span className="font-mono-tabular font-semibold text-[#FB923C]">{SUPER_ADMIN_EMAIL}</span>{' '}
           and approved administrators.
         </p>
       </div>
@@ -793,43 +1016,40 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
       s.programme.toLowerCase().includes(studentSearch.toLowerCase())
   );
 
+  const glassCard = 'bg-[#1C0D06]/35 backdrop-blur-md rounded-2xl border border-white/20 text-white';
+  const glassInput = 'rounded-lg bg-white/[0.08] border border-white/25 text-white placeholder:text-slate-300/75 focus:border-[#FB923C]';
+  const glassSelect = 'rounded-lg bg-[#0A0F1A]/70 border border-white/25 text-white focus:border-[#FB923C]';
+
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className={`${glassCard} p-5 flex flex-wrap items-center justify-between gap-4`}>
         <div>
-          <div className="text-xs font-semibold text-[#EA580C]">
+          <div className="text-xs font-semibold text-[#FB923C]">
             {isSuperAdmin ? 'Super Admin Console · Full System Privileges' : 'Administrator Console'}
           </div>
-          <h2 className="font-display text-xl font-bold text-[#0A0F1A]">
+          <h2 className="font-display text-xl font-bold text-white">
             Manage Students, Lecturers, Venues, Courses &amp; Sessions
           </h2>
+          <p className="text-xs text-slate-200 mt-0.5">
+            No students, lecturers, venues, courses, or sessions are added until created or approved by admin or staff.
+          </p>
         </div>
-
-        <button
-          type="button"
-          onClick={handleSeedCoictDataset}
-          disabled={seedingDemo}
-          className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0056D2] hover:bg-[#0044A8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
-        >
-          <Database className="w-4 h-4" />
-          <span>{seedingDemo ? 'Populating...' : 'Populate CoICT Sample Data'}</span>
-        </button>
       </div>
 
       {adminBanner && (
         <div
           role="status"
-          className={`p-3.5 rounded-xl border text-sm font-medium flex items-center justify-between gap-4 ${
+          className={`p-3.5 rounded-xl border backdrop-blur-md text-sm font-medium flex items-center justify-between gap-4 ${
             adminBanner.tone === 'orange'
-              ? 'bg-orange-50 border-[#EA580C]/40 text-[#9A3412]'
-              : 'bg-blue-50 border-[#0056D2]/30 text-[#0056D2]'
+              ? 'bg-[#EA580C]/25 border-[#FB923C]/50 text-orange-100'
+              : 'bg-[#0056D2]/25 border-[#60A5FA]/50 text-blue-100'
           }`}
         >
           <div className="flex items-center gap-2">
             {adminBanner.tone === 'orange' ? (
-              <AlertCircle className="w-4 h-4 text-[#EA580C] shrink-0" />
+              <AlertCircle className="w-4 h-4 text-[#FB923C] shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-[#0056D2] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
             )}
             <span>{adminBanner.text}</span>
           </div>
@@ -843,7 +1063,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-[#1C0D06]/35 backdrop-blur-md border border-white/20 rounded-xl">
         {(
           [
             { id: 'csv', label: 'Students', icon: FileSpreadsheet },
@@ -862,8 +1082,8 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               onClick={() => setActiveTab(tab.id)}
               className={`min-h-[40px] px-3.5 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === tab.id
-                  ? 'bg-[#0A0F1A] text-white'
-                  : 'text-slate-600 hover:text-[#0A0F1A] hover:bg-slate-100'
+                  ? 'bg-[#EA580C]/90 text-white'
+                  : 'text-slate-200 hover:text-white hover:bg-white/10'
               }`}
             >
               <Icon className="w-4 h-4" aria-hidden="true" />
@@ -879,16 +1099,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           <div className="lg:col-span-5 space-y-6">
             <form
               onSubmit={handleSaveSingleStudent}
-              className="bg-white rounded-xl border border-slate-200 p-6 space-y-4"
+              className={`${glassCard} p-6 space-y-4`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <UserPlus className="w-5 h-5 text-[#EA580C]" aria-hidden="true" />
+                  <UserPlus className="w-5 h-5 text-[#FB923C]" aria-hidden="true" />
                   <div>
-                    <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+                    <h3 className="font-display text-base font-bold text-white">
                       {editingStudentReg ? `Edit Student (${editingStudentReg})` : 'Add Individual Student'}
                     </h3>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-300">
                       Add or update a student registration number directly.
                     </p>
                   </div>
@@ -897,7 +1117,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   <button
                     type="button"
                     onClick={resetStudentForm}
-                    className="text-xs font-semibold text-slate-500 hover:text-[#0A0F1A] cursor-pointer"
+                    className="text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
                   >
                     Cancel Edit
                   </button>
@@ -906,7 +1126,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label htmlFor="single-reg" className="block text-xs font-semibold text-[#0A0F1A]">
+                  <label htmlFor="single-reg" className="block text-xs font-semibold text-slate-100">
                     Registration Number
                   </label>
                   <input
@@ -917,11 +1137,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     disabled={Boolean(editingStudentReg)}
                     required
                     placeholder="2023-04-04512"
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 disabled:bg-slate-100 font-mono-tabular text-sm text-[#0A0F1A]"
+                    className={`w-full min-h-[40px] px-3 disabled:opacity-60 font-mono-tabular text-sm ${glassInput}`}
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="single-name" className="block text-xs font-semibold text-[#0A0F1A]">
+                  <label htmlFor="single-name" className="block text-xs font-semibold text-slate-100">
                     Full Name
                   </label>
                   <input
@@ -931,31 +1151,31 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     onChange={(e) => setSingleFullName(e.target.value)}
                     required
                     placeholder="Amina Hassan Juma"
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm text-[#0A0F1A]"
+                    className={`w-full min-h-[40px] px-3 text-sm ${glassInput}`}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label htmlFor="single-prog" className="block text-xs font-semibold text-[#0A0F1A]">
+                  <label htmlFor="single-prog" className="block text-xs font-semibold text-slate-100">
                     Programme
                   </label>
                   <select
                     id="single-prog"
                     value={singleProgramme}
                     onChange={(e) => setSingleProgramme(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs text-[#0A0F1A] bg-white"
+                    className={`w-full min-h-[40px] px-3 text-xs ${glassSelect}`}
                   >
-                    <option>BSc in Computer Science</option>
-                    <option>BSc in Computer Engineering &amp; IT</option>
-                    <option>BSc in Telecommunications Engineering</option>
-                    <option>BSc in Electronic Science &amp; Comm.</option>
-                    <option>BSc in Business Information Tech.</option>
+                    <option className="bg-[#0A0F1A] text-white">BSc in Computer Science</option>
+                    <option className="bg-[#0A0F1A] text-white">BSc in Computer Engineering &amp; IT</option>
+                    <option className="bg-[#0A0F1A] text-white">BSc in Telecommunications Engineering</option>
+                    <option className="bg-[#0A0F1A] text-white">BSc in Electronic Science &amp; Comm.</option>
+                    <option className="bg-[#0A0F1A] text-white">BSc in Business Information Tech.</option>
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="single-year" className="block text-xs font-semibold text-[#0A0F1A]">
+                  <label htmlFor="single-year" className="block text-xs font-semibold text-slate-100">
                     Year &amp; Status
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -963,12 +1183,12 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       id="single-year"
                       value={singleYear}
                       onChange={(e) => setSingleYear(e.target.value)}
-                      className="min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs text-[#0A0F1A] bg-white"
+                      className={`min-h-[40px] px-2 text-xs ${glassSelect}`}
                     >
-                      <option>Year 1</option>
-                      <option>Year 2</option>
-                      <option>Year 3</option>
-                      <option>Year 4</option>
+                      <option className="bg-[#0A0F1A] text-white">Year 1</option>
+                      <option className="bg-[#0A0F1A] text-white">Year 2</option>
+                      <option className="bg-[#0A0F1A] text-white">Year 3</option>
+                      <option className="bg-[#0A0F1A] text-white">Year 4</option>
                     </select>
                     <select
                       aria-label="Academic status"
@@ -976,18 +1196,18 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       onChange={(e) =>
                         setSingleStatus(e.target.value as 'active' | 'suspended' | 'graduated')
                       }
-                      className="min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs text-[#0A0F1A] bg-white"
+                      className={`min-h-[40px] px-2 text-xs ${glassSelect}`}
                     >
-                      <option value="active">Active</option>
-                      <option value="suspended">Suspended</option>
-                      <option value="graduated">Graduated</option>
+                      <option value="active" className="bg-[#0A0F1A] text-white">Active</option>
+                      <option value="suspended" className="bg-[#0A0F1A] text-white">Suspended</option>
+                      <option value="graduated" className="bg-[#0A0F1A] text-white">Graduated</option>
                     </select>
                   </div>
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="single-email" className="block text-xs font-semibold text-[#0A0F1A]">
+                <label htmlFor="single-email" className="block text-xs font-semibold text-slate-100">
                   Student Email (optional)
                 </label>
                 <input
@@ -996,14 +1216,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   value={singleEmail}
                   onChange={(e) => setSingleEmail(e.target.value)}
                   placeholder="student@udsm.ac.tz"
-                  className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm text-[#0A0F1A]"
+                  className={`w-full min-h-[40px] px-3 text-sm ${glassInput}`}
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={savingSingle}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#EA580C]/95 hover:bg-[#EA580C] disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>
@@ -1016,34 +1236,34 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </button>
             </form>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+            <div className={`${glassCard} p-6 space-y-4`}>
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+                <h3 className="font-display text-base font-bold text-white">
                   Import Student Registration CSV
                 </h3>
                 <button
                   type="button"
                   onClick={handleDownloadSampleCsv}
-                  className="text-xs font-semibold text-[#0056D2] hover:underline flex items-center gap-1 cursor-pointer"
+                  className="text-xs font-semibold text-[#38BDF8] hover:underline flex items-center gap-1 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Sample CSV</span>
                 </button>
               </div>
 
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-slate-200 leading-relaxed">
                 Upload a CSV file containing official student registration numbers. Columns:{' '}
-                <span className="font-mono-tabular text-[#0A0F1A]">
+                <span className="font-mono-tabular text-white">
                   registrationNumber, fullName, programme, yearOfStudy, email, academicStatus
                 </span>
               </p>
 
-              <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#0056D2] rounded-xl p-6 text-center cursor-pointer transition-colors bg-[#F6F8FB]">
-                <Upload className="w-7 h-7 text-[#0056D2] mb-2" />
-                <span className="text-sm font-semibold text-[#0A0F1A]">
+              <label className="flex flex-col items-center justify-center border-2 border-dashed border-white/25 hover:border-[#FB923C] rounded-xl p-6 text-center cursor-pointer transition-colors bg-white/[0.06]">
+                <Upload className="w-7 h-7 text-[#FB923C] mb-2" />
+                <span className="text-sm font-semibold text-white">
                   Choose CSV File to Upload
                 </span>
-                <span className="text-xs text-slate-500 mt-1">
+                <span className="text-xs text-slate-300 mt-1">
                   Supports bulk registration numbers (e.g. 2023-04-04512)
                 </span>
                 <input
@@ -1055,30 +1275,30 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </label>
 
               {csvPreview.length > 0 && (
-                <div className="space-y-3 pt-2 border-t border-slate-200">
+                <div className="space-y-3 pt-2 border-t border-white/15">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#0A0F1A]">
+                    <span className="font-semibold text-white">
                       Preview: {csvPreview.filter((r) => r.valid).length} valid of {csvPreview.length} rows
                     </span>
                     <button
                       type="button"
                       onClick={() => setCsvPreview([])}
-                      className="text-slate-500 hover:text-[#0A0F1A] cursor-pointer"
+                      className="text-slate-300 hover:text-white cursor-pointer"
                     >
                       Clear
                     </button>
                   </div>
 
-                  <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                  <div className="max-h-48 overflow-y-auto border border-white/15 rounded-lg divide-y divide-white/10">
                     {csvPreview.map((row, i) => (
                       <div key={i} className="px-3 py-2 text-xs flex items-center justify-between gap-2">
                         <div>
-                          <div className="font-mono-tabular font-semibold text-[#0A0F1A]">
+                          <div className="font-mono-tabular font-semibold text-white">
                             {row.regNumber || 'INVALID'} · {row.fullName}
                           </div>
-                          <div className="text-slate-500">{row.programme}</div>
+                          <div className="text-slate-300">{row.programme}</div>
                         </div>
-                        <span className={row.valid ? 'text-[#0056D2] font-semibold' : 'text-[#EA580C] font-semibold'}>
+                        <span className={row.valid ? 'text-[#38BDF8] font-semibold' : 'text-[#FB923C] font-semibold'}>
                           {row.valid ? 'Ready' : 'Invalid'}
                         </span>
                       </div>
@@ -1089,7 +1309,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     type="button"
                     onClick={handleCommitCsvImport}
                     disabled={importingCsv}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-sm font-semibold cursor-pointer"
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#EA580C]/95 hover:bg-[#EA580C] text-white text-sm font-semibold cursor-pointer"
                   >
                     {importingCsv
                       ? 'Importing to Official Registry...'
@@ -1100,60 +1320,90 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+          <div className={`lg:col-span-7 ${glassCard} p-6 space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+              <h3 className="font-display text-base font-bold text-white">
                 Official Registrar List ({officialStudents.length})
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="search"
                   value={studentSearch}
                   onChange={(e) => setStudentSearch(e.target.value)}
                   placeholder="Filter or look up reg no..."
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 text-sm text-[#0A0F1A]"
+                  className={`min-h-[40px] px-3 py-1.5 text-sm ${glassInput}`}
                 />
                 <button
                   type="button"
                   onClick={handleLookupSingleStudent}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0056D2] hover:bg-[#0044A8] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0056D2]/90 hover:bg-[#0056D2] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5" />
                   <span>Lookup</span>
                 </button>
+                {(officialStudents.length > 0 || usersList.some((u) => u.role === 'student')) && (
+                  confirmBulkAction === 'students' ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={bulkRemoving}
+                        onClick={handleRemoveAllStudents}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {bulkRemoving ? 'Removing...' : 'Confirm Remove All Students'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBulkAction(null)}
+                        className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkAction('students')}
+                      className="min-h-[40px] px-3 py-1.5 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove All Students</span>
+                    </button>
+                  )
+                )}
               </div>
             </div>
 
             {loadingAdminData ? (
-              <p className="text-sm text-slate-500">Loading official registry...</p>
+              <p className="text-sm text-slate-300">Loading official registry...</p>
             ) : filteredStudents.length === 0 ? (
-              <div className="py-10 text-center text-sm text-slate-500">
+              <div className="py-10 text-center text-sm text-slate-300">
                 No official student records match. Add an individual student or upload a CSV file.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-xs text-slate-500">
+                    <tr className="border-b border-white/15 text-xs text-slate-300">
                       <th className="py-2.5 pr-3 font-semibold">Reg. Number</th>
                       <th className="py-2.5 px-3 font-semibold">Student</th>
                       <th className="py-2.5 px-3 font-semibold">Status</th>
                       <th className="py-2.5 pl-3 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-white/10">
                     {filteredStudents.map((stu) => (
-                      <tr key={stu.regNumber} className="hover:bg-slate-50">
-                        <td className="py-2.5 pr-3 font-mono-tabular font-semibold text-[#0056D2]">
+                      <tr key={stu.regNumber} className="hover:bg-white/[0.06]">
+                        <td className="py-2.5 pr-3 font-mono-tabular font-semibold text-[#38BDF8]">
                           {stu.regNumber}
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="text-[#0A0F1A] font-medium">{stu.fullName}</div>
-                          <div className="text-slate-500 text-xs">
+                          <div className="text-white font-medium">{stu.fullName}</div>
+                          <div className="text-slate-300 text-xs">
                             {stu.programme} · {stu.yearOfStudy}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-xs font-semibold capitalize">
+                        <td className="py-2.5 px-3 text-xs font-semibold capitalize text-slate-200">
                           {stu.academicStatus}
                         </td>
                         <td className="py-2.5 pl-3 text-right">
@@ -1161,7 +1411,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleEditStudent(stu)}
-                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-[#0A0F1A] hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-white/25 text-xs font-semibold text-white hover:bg-white/10 inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" />
                               <span>Edit</span>
@@ -1169,7 +1419,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleRemoveOfficialStudent(stu)}
-                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#EA580C]/40 text-xs font-semibold text-[#EA580C] hover:bg-orange-50 inline-flex items-center gap-1 cursor-pointer"
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                               <span>Remove</span>
@@ -1191,22 +1441,22 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form
             onSubmit={handleCreateUserAccount}
-            className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-6 space-y-4 self-start"
+            className={`lg:col-span-4 ${glassCard} p-6 space-y-4 self-start`}
           >
             <div className="flex items-center gap-2">
-              <UserPlus className="w-5 h-5 text-[#EA580C]" />
+              <UserPlus className="w-5 h-5 text-[#FB923C]" />
               <div>
-                <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+                <h3 className="font-display text-base font-bold text-white">
                   Add Lecturer, Student or Admin
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-300">
                   Creates an active, pre-verified account immediately.
                 </p>
               </div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="new-user-role" className="block text-xs font-semibold text-[#0A0F1A]">
+              <label htmlFor="new-user-role" className="block text-xs font-semibold text-slate-100">
                 Role
               </label>
               <select
@@ -1215,16 +1465,16 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) =>
                   setNewUserRole(e.target.value as 'lecturer' | 'student' | 'admin')
                 }
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                className={`w-full min-h-[40px] px-3 text-sm ${glassSelect}`}
               >
-                <option value="lecturer">Lecturer (Staff)</option>
-                <option value="student">Student</option>
-                <option value="admin">Administrator</option>
+                <option value="lecturer" className="bg-[#0A0F1A] text-white">Lecturer (Staff)</option>
+                <option value="student" className="bg-[#0A0F1A] text-white">Student</option>
+                <option value="admin" className="bg-[#0A0F1A] text-white">Administrator</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="new-user-name" className="block text-xs font-semibold text-[#0A0F1A]">
+              <label htmlFor="new-user-name" className="block text-xs font-semibold text-slate-100">
                 Full Name
               </label>
               <input
@@ -1234,12 +1484,12 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setNewUserName(e.target.value)}
                 required
                 placeholder="Dr. M. K. Mwakyusa"
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                className={`w-full min-h-[40px] px-3 text-sm ${glassInput}`}
               />
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="new-user-email" className="block text-xs font-semibold text-[#0A0F1A]">
+              <label htmlFor="new-user-email" className="block text-xs font-semibold text-slate-100">
                 Email Address
               </label>
               <input
@@ -1249,44 +1499,59 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setNewUserEmail(e.target.value)}
                 required
                 placeholder="lecturer@udsm.ac.tz"
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                className={`w-full min-h-[40px] px-3 text-sm ${glassInput}`}
               />
             </div>
 
-            {newUserRole === 'student' && (
+            {newUserRole === 'student' ? (
               <div className="grid grid-cols-2 gap-2">
                 <input
                   value={newUserRegNo}
                   onChange={(e) => setNewUserRegNo(e.target.value)}
                   required
                   placeholder="2023-04-04512"
-                  className="min-h-[40px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-xs"
+                  className={`min-h-[40px] px-3 font-mono-tabular text-xs ${glassInput}`}
                 />
                 <select
                   value={newUserYear}
                   onChange={(e) => setNewUserYear(e.target.value)}
-                  className="min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  className={`min-h-[40px] px-2 text-xs ${glassSelect}`}
                 >
-                  <option>Year 1</option>
-                  <option>Year 2</option>
-                  <option>Year 3</option>
-                  <option>Year 4</option>
+                  <option className="bg-[#0A0F1A] text-white">Year 1</option>
+                  <option className="bg-[#0A0F1A] text-white">Year 2</option>
+                  <option className="bg-[#0A0F1A] text-white">Year 3</option>
+                  <option className="bg-[#0A0F1A] text-white">Year 4</option>
                 </select>
                 <select
                   value={newUserProgramme}
                   onChange={(e) => setNewUserProgramme(e.target.value)}
-                  className="col-span-2 min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  className={`col-span-2 min-h-[40px] px-2 text-xs ${glassSelect}`}
                 >
-                  <option>BSc in Computer Science</option>
-                  <option>BSc in Computer Engineering &amp; IT</option>
-                  <option>BSc in Telecommunications Engineering</option>
-                  <option>BSc in Electronic Science &amp; Comm.</option>
+                  <option className="bg-[#0A0F1A] text-white">BSc in Computer Science</option>
+                  <option className="bg-[#0A0F1A] text-white">BSc in Computer Engineering &amp; IT</option>
+                  <option className="bg-[#0A0F1A] text-white">BSc in Telecommunications Engineering</option>
+                  <option className="bg-[#0A0F1A] text-white">BSc in Electronic Science &amp; Comm.</option>
                 </select>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <label htmlFor="new-user-staff-id" className="block text-xs font-semibold text-slate-100">
+                  Staff ID (Login Username)
+                </label>
+                <input
+                  id="new-user-staff-id"
+                  type="text"
+                  value={newUserStaffId}
+                  onChange={(e) => setNewUserStaffId(e.target.value)}
+                  required
+                  placeholder={newUserRole === 'admin' ? 'ADM-102' : 'STF-1042'}
+                  className={`w-full min-h-[40px] px-3 font-mono-tabular uppercase text-sm ${glassInput}`}
+                />
               </div>
             )}
 
             <div className="space-y-1">
-              <label htmlFor="new-user-pass" className="block text-xs font-semibold text-[#0A0F1A]">
+              <label htmlFor="new-user-pass" className="block text-xs font-semibold text-slate-100">
                 Initial Password
               </label>
               <input
@@ -1297,51 +1562,84 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setNewUserPassword(e.target.value)}
                 required
                 placeholder="Minimum 6 characters"
-                className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-sm"
+                className={`w-full min-h-[40px] px-3 text-sm ${glassInput}`}
               />
             </div>
 
             <button
               type="submit"
               disabled={creatingUser}
-              className="w-full min-h-[44px] rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[44px] rounded-lg bg-[#EA580C]/95 hover:bg-[#EA580C] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{creatingUser ? 'Creating Account...' : 'Create Active Account'}</span>
             </button>
           </form>
 
-          <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-            <h3 className="font-display text-base font-bold text-[#0A0F1A]">
-              Accounts, Lecturers, Approvals &amp; Removal ({usersList.length})
-            </h3>
+          <div className={`lg:col-span-8 ${glassCard} p-6 space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-display text-base font-bold text-white">
+                Accounts, Lecturers, Approvals &amp; Removal ({usersList.length})
+              </h3>
+              {usersList.some((u) => u.role === 'lecturer') && (
+                confirmBulkAction === 'lecturers' ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={bulkRemoving}
+                      onClick={handleRemoveAllLecturers}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {bulkRemoving ? 'Removing...' : 'Confirm Remove All Lecturers'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkAction(null)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkAction('lecturers')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove All Lecturers</span>
+                  </button>
+                )
+              )}
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-slate-200 text-xs text-slate-500">
+                  <tr className="border-b border-white/15 text-xs text-slate-300">
                     <th className="py-2.5 pr-3 font-semibold">Member</th>
                     <th className="py-2.5 px-3 font-semibold">Role</th>
                     <th className="py-2.5 px-3 font-semibold">Biometric</th>
                     <th className="py-2.5 pl-3 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-white/10">
                   {usersList.map((u) => {
                     const isTargetSuper =
                       u.role === 'super_admin' ||
                       u.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
                     return (
-                      <tr key={u.uid} className="hover:bg-slate-50">
+                      <tr key={u.uid} className="hover:bg-white/[0.06]">
                         <td className="py-3 pr-3">
-                          <div className="font-semibold text-[#0A0F1A]">{u.displayName}</div>
-                          <div className="text-xs text-slate-500 font-mono-tabular">
+                          <div className="font-semibold text-white">{u.displayName}</div>
+                          <div className="text-xs text-slate-300 font-mono-tabular">
                             {u.email}
                             {u.registrationNumber ? ` · ${u.registrationNumber}` : ''}
+                            {u.staffId ? ` · ${u.staffId}` : ''}
                           </div>
                         </td>
                         <td className="py-3 px-3 text-xs space-y-1">
                           {isTargetSuper ? (
-                            <span className="font-semibold text-[#0056D2] uppercase">
+                            <span className="font-semibold text-[#38BDF8] uppercase">
                               SUPER ADMIN
                             </span>
                           ) : (
@@ -1355,26 +1653,26 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                                   u.status === 'suspended' ? 'suspended' : 'active'
                                 )
                               }
-                              className="px-2 py-1 rounded border border-slate-300 bg-white text-xs font-semibold text-[#0056D2]"
+                              className={`px-2 py-1 text-xs font-semibold ${glassSelect}`}
                             >
-                              <option value="student">Student</option>
-                              <option value="lecturer">Lecturer</option>
-                              <option value="admin">Admin</option>
+                              <option value="student" className="bg-[#0A0F1A] text-white">Student</option>
+                              <option value="lecturer" className="bg-[#0A0F1A] text-white">Lecturer</option>
+                              <option value="admin" className="bg-[#0A0F1A] text-white">Admin</option>
                             </select>
                           )}
                           <div
                             className={
                               u.status === 'pending_approval'
-                                ? 'text-[#EA580C] font-semibold'
+                                ? 'text-[#FB923C] font-semibold'
                                 : u.status === 'suspended'
-                                  ? 'text-red-600 font-semibold'
-                                  : 'text-slate-500'
+                                  ? 'text-rose-400 font-semibold'
+                                  : 'text-slate-300'
                             }
                           >
                             {u.status}
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-xs text-slate-600">
+                        <td className="py-3 px-3 text-xs text-slate-200">
                           {u.role === 'student'
                             ? u.hasBiometricTemplate
                               ? 'Enrolled'
@@ -1393,7 +1691,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                                     'active'
                                   )
                                 }
-                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0056D2] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#059669] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Approve</span>
@@ -1412,7 +1710,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleApproveOrUpdateRole(u, u.role, 'suspended')}
-                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1 cursor-pointer"
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-white/25 text-xs font-semibold text-slate-100 hover:bg-white/10 flex items-center gap-1 cursor-pointer"
                               >
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>Suspend</span>
@@ -1422,16 +1720,26 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteBiometricTemplate(u)}
-                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#EA580C]/40 text-xs font-semibold text-[#EA580C] hover:bg-orange-50 cursor-pointer"
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 cursor-pointer"
                               >
                                 Reset Face
+                              </button>
+                            )}
+                            {isSuperAdmin && !isTargetSuper && (
+                              <button
+                                type="button"
+                                onClick={() => openCredentialsModal(u)}
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#38BDF8]/50 text-xs font-semibold text-[#38BDF8] hover:bg-[#0056D2]/25 flex items-center gap-1 cursor-pointer"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                <span>Email &amp; Password</span>
                               </button>
                             )}
                             {!isTargetSuper && u.uid !== profile.uid && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteUserAccount(u)}
-                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#EA580C]/40 text-xs font-semibold text-[#EA580C] hover:bg-orange-50 flex items-center gap-1 cursor-pointer"
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 <span>Remove</span>
@@ -1446,6 +1754,113 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               </table>
             </div>
           </div>
+
+          {/* Super Admin Email & Password Update Dialog */}
+          {isSuperAdmin && credTarget && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="superadmin-cred-title"
+              className="fixed inset-0 z-50 bg-[#0A0F1A]/75 backdrop-blur-md flex items-center justify-center p-4"
+            >
+              <form
+                onSubmit={handleSaveUserCredentials}
+                className="max-w-md w-full bg-[#1C0D06]/90 backdrop-blur-xl border border-[#FB923C]/40 rounded-2xl p-6 space-y-4 shadow-2xl text-white"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#EA580C]/25 border border-[#FB923C]/40 flex items-center justify-center">
+                      <KeyRound className="w-4 h-4 text-[#FB923C]" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h4 id="superadmin-cred-title" className="font-display text-base font-bold text-white">
+                        Change Email &amp; Password
+                      </h4>
+                      <p className="text-xs text-slate-300">
+                        {credTarget.displayName} ({credTarget.role}
+                        {credTarget.registrationNumber ? ` · ${credTarget.registrationNumber}` : ''}
+                        {credTarget.staffId ? ` · ${credTarget.staffId}` : ''})
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {credError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-[#EA580C]/25 border border-[#FB923C] text-xs text-orange-100 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-[#FB923C] shrink-0 mt-0.5" />
+                    <span>{credError}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label htmlFor="cred-email" className="block text-xs font-semibold text-slate-100">
+                    Account Email
+                  </label>
+                  <input
+                    id="cred-email"
+                    type="email"
+                    value={credEmail}
+                    onChange={(e) => setCredEmail(e.target.value)}
+                    required
+                    className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="cred-pass" className="block text-xs font-semibold text-slate-100">
+                    New Password (leave blank to keep current)
+                  </label>
+                  <input
+                    id="cred-pass"
+                    type="password"
+                    minLength={6}
+                    value={credPassword}
+                    onChange={(e) => setCredPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
+                  />
+                </div>
+
+                {credPassword.length > 0 && (
+                  <div className="space-y-1">
+                    <label htmlFor="cred-pass-confirm" className="block text-xs font-semibold text-slate-100">
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="cred-pass-confirm"
+                      type="password"
+                      minLength={6}
+                      value={credConfirmPassword}
+                      onChange={(e) => setCredConfirmPassword(e.target.value)}
+                      required
+                      placeholder="Re-enter new password"
+                      className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCredTarget(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-lg border border-white/25 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCreds}
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {savingCreds ? 'Saving...' : 'Save Email & Password'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 
@@ -1455,17 +1870,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           <div className="lg:col-span-5 space-y-6">
             <form
               onSubmit={handleSaveCourse}
-              className="bg-white rounded-xl border border-slate-200 p-5 space-y-3"
+              className={`${glassCard} p-5 space-y-3`}
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+                <h3 className="font-display text-base font-bold text-white">
                   {editingCourseId ? 'Edit Course / Lecture' : 'Add Course / Lecture'}
                 </h3>
                 {editingCourseId && (
                   <button
                     type="button"
                     onClick={resetCourseForm}
-                    className="text-xs font-semibold text-slate-500 hover:text-[#0A0F1A] cursor-pointer"
+                    className="text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
                   >
                     Cancel Edit
                   </button>
@@ -1478,14 +1893,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   onChange={(e) => setCourseCode(e.target.value)}
                   placeholder="Code (CS 341)"
                   required
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm font-mono-tabular"
+                  className={`min-h-[42px] px-3 text-sm font-mono-tabular ${glassInput}`}
                 />
                 <input
                   value={courseDept}
                   onChange={(e) => setCourseDept(e.target.value)}
                   placeholder="Department"
                   required
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                  className={`min-h-[42px] px-3 text-sm ${glassInput}`}
                 />
               </div>
               <input
@@ -1493,14 +1908,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setCourseTitle(e.target.value)}
                 placeholder="Course Title"
                 required
-                className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
               />
               <input
                 value={courseProg}
                 onChange={(e) => setCourseProg(e.target.value)}
                 placeholder="Programme"
                 required
-                className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1513,11 +1928,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                     const found = activeLecturers.find((l) => l.uid === uid);
                     if (found) setCourseLecturerName(found.displayName);
                   }}
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-xs bg-white"
+                  className={`min-h-[42px] px-3 text-xs ${glassSelect}`}
                 >
-                  <option value="">Select Registered Lecturer...</option>
+                  <option value="" className="bg-[#0A0F1A] text-white">Select Registered Lecturer...</option>
                   {activeLecturers.map((l) => (
-                    <option key={l.uid} value={l.uid}>
+                    <option key={l.uid} value={l.uid} className="bg-[#0A0F1A] text-white">
                       {l.displayName}
                     </option>
                   ))}
@@ -1526,14 +1941,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   value={courseLecturerName}
                   onChange={(e) => setCourseLecturerName(e.target.value)}
                   placeholder="Or Lecturer Name"
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-xs"
+                  className={`min-h-[42px] px-3 text-xs ${glassInput}`}
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={savingCourse}
-                className="w-full min-h-[42px] rounded-lg bg-[#0A0F1A] hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[42px] rounded-lg bg-[#0056D2]/90 hover:bg-[#0056D2] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>
@@ -1548,17 +1963,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
             <form
               onSubmit={handleSaveSession}
-              className="bg-white rounded-xl border border-slate-200 p-5 space-y-3"
+              className={`${glassCard} p-5 space-y-3`}
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+                <h3 className="font-display text-base font-bold text-white">
                   {editingSessionId ? 'Edit Attendance Session' : 'Create Attendance Session'}
                 </h3>
                 {editingSessionId && (
                   <button
                     type="button"
                     onClick={resetSessionForm}
-                    className="text-xs font-semibold text-slate-500 hover:text-[#0A0F1A] cursor-pointer"
+                    className="text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
                   >
                     Cancel Edit
                   </button>
@@ -1569,13 +1984,17 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 aria-label="Course"
                 value={selectedCourseId || courses[0]?.id || ''}
                 onChange={(e) => setSelectedCourseId(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                className={`w-full min-h-[42px] px-3 text-sm ${glassSelect}`}
               >
-                {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} · {c.title}
-                  </option>
-                ))}
+                {courses.length === 0 ? (
+                  <option value="" className="bg-[#0A0F1A] text-white">Add a course first...</option>
+                ) : (
+                  courses.map((c) => (
+                    <option key={c.id} value={c.id} className="bg-[#0A0F1A] text-white">
+                      {c.code} · {c.title}
+                    </option>
+                  ))
+                )}
               </select>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1583,21 +2002,21 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   aria-label="Session format"
                   value={sessionType}
                   onChange={(e) => setSessionType(e.target.value as SessionType)}
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                  className={`min-h-[42px] px-3 text-sm ${glassSelect}`}
                 >
-                  <option value="lecture">Lecture</option>
-                  <option value="tutorial">Tutorial</option>
-                  <option value="practical">Practical</option>
+                  <option value="lecture" className="bg-[#0A0F1A] text-white">Lecture</option>
+                  <option value="tutorial" className="bg-[#0A0F1A] text-white">Tutorial</option>
+                  <option value="practical" className="bg-[#0A0F1A] text-white">Practical</option>
                 </select>
                 <select
                   aria-label="Select campus venue"
                   value={selectedVenueId}
                   onChange={(e) => handleSelectVenueForSession(e.target.value)}
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                  className={`min-h-[42px] px-3 text-sm ${glassSelect}`}
                 >
-                  <option value="">Choose Venue...</option>
+                  <option value="" className="bg-[#0A0F1A] text-white">Choose Venue...</option>
                   {venuesList.map((v) => (
-                    <option key={v.id} value={v.id}>
+                    <option key={v.id} value={v.id} className="bg-[#0A0F1A] text-white">
                       {v.name} ({v.capacity} seats)
                     </option>
                   ))}
@@ -1610,14 +2029,14 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   onChange={(e) => setSessionRoom(e.target.value)}
                   placeholder="Room / Venue Name"
                   required
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                  className={`min-h-[42px] px-3 text-sm ${glassInput}`}
                 />
                 <input
                   value={sessionSsid}
                   onChange={(e) => setSessionSsid(e.target.value)}
                   placeholder="Campus Wi-Fi SSID"
                   required
-                  className="min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm font-mono-tabular"
+                  className={`min-h-[42px] px-3 text-sm font-mono-tabular ${glassInput}`}
                 />
               </div>
 
@@ -1627,21 +2046,21 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   aria-label="Session date"
                   value={sessionDate}
                   onChange={(e) => setSessionDate(e.target.value)}
-                  className="min-h-[42px] px-2 rounded-lg border border-slate-300 text-xs font-mono-tabular"
+                  className={`min-h-[42px] px-2 text-xs font-mono-tabular ${glassInput}`}
                 />
                 <input
                   type="time"
                   aria-label="Start time"
                   value={sessionStart}
                   onChange={(e) => setSessionStart(e.target.value)}
-                  className="min-h-[42px] px-2 rounded-lg border border-slate-300 text-xs font-mono-tabular"
+                  className={`min-h-[42px] px-2 text-xs font-mono-tabular ${glassInput}`}
                 />
                 <input
                   type="time"
                   aria-label="End time"
                   value={sessionEnd}
                   onChange={(e) => setSessionEnd(e.target.value)}
-                  className="min-h-[42px] px-2 rounded-lg border border-slate-300 text-xs font-mono-tabular"
+                  className={`min-h-[42px] px-2 text-xs font-mono-tabular ${glassInput}`}
                 />
               </div>
 
@@ -1650,11 +2069,11 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   aria-label="Session status"
                   value={sessionStatus}
                   onChange={(e) => setSessionStatus(e.target.value as SessionStatus)}
-                  className="min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  className={`min-h-[40px] px-2 text-xs ${glassSelect}`}
                 >
-                  <option value="open">Open Live</option>
-                  <option value="scheduled">Scheduled</option>
-                  <option value="closed">Closed</option>
+                  <option value="open" className="bg-[#0A0F1A] text-white">Open Live</option>
+                  <option value="scheduled" className="bg-[#0A0F1A] text-white">Scheduled</option>
+                  <option value="closed" className="bg-[#0A0F1A] text-white">Closed</option>
                 </select>
                 <input
                   type="number"
@@ -1663,20 +2082,20 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   onChange={(e) => setSessionLateMin(Number(e.target.value))}
                   aria-label="Late threshold minutes"
                   placeholder="Late (min)"
-                  className="min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs font-mono-tabular"
+                  className={`min-h-[40px] px-2 text-xs font-mono-tabular ${glassInput}`}
                 />
                 <input
                   value={sessionLecturerName}
                   onChange={(e) => setSessionLecturerName(e.target.value)}
                   placeholder="Lecturer Name"
-                  className="min-h-[40px] px-2 rounded-lg border border-slate-300 text-xs"
+                  className={`min-h-[40px] px-2 text-xs ${glassInput}`}
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={courses.length === 0 || savingSession}
-                className="w-full min-h-[44px] rounded-lg bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] rounded-lg bg-[#EA580C]/95 hover:bg-[#EA580C] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Play className="w-4 h-4" />
                 <span>
@@ -1691,21 +2110,21 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
           </div>
 
           <div className="lg:col-span-7 space-y-6">
-            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-3">
-              <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+            <div className={`${glassCard} p-6 space-y-3`}>
+              <h3 className="font-display text-base font-bold text-white">
                 Courses / Lectures ({courses.length})
               </h3>
               {courses.length === 0 ? (
-                <p className="text-sm text-slate-500">No courses created yet.</p>
+                <p className="text-sm text-slate-300">No courses created yet.</p>
               ) : (
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-white/10">
                   {courses.map((c) => (
                     <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="text-sm font-bold text-[#0A0F1A]">
-                          <span className="font-mono-tabular text-[#0056D2]">{c.code}</span> · {c.title}
+                        <div className="text-sm font-bold text-white">
+                          <span className="font-mono-tabular text-[#38BDF8]">{c.code}</span> · {c.title}
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="text-xs text-slate-300">
                           {c.programme} · Lecturer: {c.lecturerName}
                         </div>
                       </div>
@@ -1713,7 +2132,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleEditCourse(c)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-[#0A0F1A] hover:bg-slate-100 flex items-center gap-1 cursor-pointer"
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-white/25 text-xs font-semibold text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
                         >
                           <Pencil className="w-3 h-3" />
                           <span>Edit</span>
@@ -1721,7 +2140,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteCourse(c)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#EA580C]/40 text-xs font-semibold text-[#EA580C] hover:bg-orange-50 flex items-center gap-1 cursor-pointer"
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                           <span>Remove</span>
@@ -1733,21 +2152,53 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
               )}
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-              <h3 className="font-display text-base font-bold text-[#0A0F1A]">
-                Manage Sessions ({sessions.length})
-              </h3>
+            <div className={`${glassCard} p-6 space-y-4`}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-display text-base font-bold text-white">
+                  Manage Sessions ({sessions.length})
+                </h3>
+                {sessions.length > 0 && (
+                  confirmBulkAction === 'sessions' ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={bulkRemoving}
+                        onClick={handleRemoveAllSessions}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {bulkRemoving ? 'Removing...' : 'Confirm Remove All Sessions'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBulkAction(null)}
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkAction('sessions')}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove All Sessions</span>
+                    </button>
+                  )
+                )}
+              </div>
               {sessions.length === 0 ? (
-                <p className="text-sm text-slate-500">No sessions scheduled yet.</p>
+                <p className="text-sm text-slate-300">No sessions scheduled yet.</p>
               ) : (
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-white/10">
                   {sessions.map((s) => (
                     <div key={s.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="text-sm font-bold text-[#0A0F1A]">
+                        <div className="text-sm font-bold text-white">
                           {s.courseCode} · {s.courseTitle}
                         </div>
-                        <div className="text-xs text-slate-600 font-mono-tabular">
+                        <div className="text-xs text-slate-300 font-mono-tabular">
                           {s.dateStr} · {s.startTime}–{s.endTime} · {s.room} · {s.wifiSsid} · {s.lecturerName}
                         </div>
                       </div>
@@ -1755,10 +2206,10 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <span
                           className={`text-xs font-bold uppercase mr-1 ${
                             s.status === 'open'
-                              ? 'text-[#EA580C]'
+                              ? 'text-[#FB923C]'
                               : s.status === 'scheduled'
-                                ? 'text-[#0056D2]'
-                                : 'text-slate-500'
+                                ? 'text-[#38BDF8]'
+                                : 'text-slate-300'
                           }`}
                         >
                           {s.status}
@@ -1767,7 +2218,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleSessionStatus(s, 'open')}
-                            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0056D2] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#059669] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                           >
                             <Play className="w-3 h-3" />
                             <span>Open</span>
@@ -1776,7 +2227,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleSessionStatus(s, 'closed')}
-                            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0A0F1A] text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                            className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                           >
                             <Square className="w-3 h-3" />
                             <span>Close</span>
@@ -1785,7 +2236,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleEditSession(s)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-[#0A0F1A] hover:bg-slate-100 flex items-center gap-1 cursor-pointer"
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-white/25 text-xs font-semibold text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
                         >
                           <Pencil className="w-3 h-3" />
                           <span>Edit</span>
@@ -1793,7 +2244,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteSession(s)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#EA580C]/40 text-xs font-semibold text-[#EA580C] hover:bg-orange-50 flex items-center gap-1 cursor-pointer"
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                           <span>Remove</span>
@@ -1813,12 +2264,12 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form
             onSubmit={handleSaveVenue}
-            className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-6 space-y-4 self-start"
+            className={`lg:col-span-5 ${glassCard} p-6 space-y-4 self-start`}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-[#0056D2]" />
-                <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+                <Building2 className="w-5 h-5 text-[#FB923C]" />
+                <h3 className="font-display text-base font-bold text-white">
                   {editingVenueId ? 'Edit Campus Venue' : 'Add Campus Venue'}
                 </h3>
               </div>
@@ -1826,7 +2277,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 <button
                   type="button"
                   onClick={resetVenueForm}
-                  className="text-xs font-semibold text-slate-500 hover:text-[#0A0F1A] cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
                 >
                   Cancel Edit
                 </button>
@@ -1834,7 +2285,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="venue-name" className="block text-xs font-semibold text-[#0A0F1A]">
+              <label htmlFor="venue-name" className="block text-xs font-semibold text-slate-100">
                 Venue / Room Name
               </label>
               <input
@@ -1843,52 +2294,55 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 onChange={(e) => setVenueName(e.target.value)}
                 required
                 placeholder="CoICT Lab B201"
-                className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label htmlFor="venue-building" className="block text-xs font-semibold text-[#0A0F1A]">
+                <label htmlFor="venue-building" className="block text-xs font-semibold text-slate-100">
                   Building
                 </label>
                 <input
                   id="venue-building"
                   value={venueBuilding}
                   onChange={(e) => setVenueBuilding(e.target.value)}
+                  placeholder="Building (e.g. CoICT Block B)"
                   required
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                  className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor="venue-zone" className="block text-xs font-semibold text-[#0A0F1A]">
+                <label htmlFor="venue-zone" className="block text-xs font-semibold text-slate-100">
                   Campus Zone
                 </label>
                 <input
                   id="venue-zone"
                   value={venueZone}
                   onChange={(e) => setVenueZone(e.target.value)}
+                  placeholder="CoICT Kijitonyama"
                   required
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 text-sm"
+                  className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label htmlFor="venue-ssid" className="block text-xs font-semibold text-[#0A0F1A]">
+                <label htmlFor="venue-ssid" className="block text-xs font-semibold text-slate-100">
                   Primary Wi-Fi SSID
                 </label>
                 <input
                   id="venue-ssid"
                   value={venueSsid}
                   onChange={(e) => setVenueSsid(e.target.value)}
+                  placeholder={settings.allowedSsids[0] || 'UDSM-CoICT-5GHz'}
                   required
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
+                  className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor="venue-cap" className="block text-xs font-semibold text-[#0A0F1A]">
+                <label htmlFor="venue-cap" className="block text-xs font-semibold text-slate-100">
                   Seat Capacity
                 </label>
                 <input
@@ -1898,7 +2352,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                   value={venueCapacity}
                   onChange={(e) => setVenueCapacity(Number(e.target.value))}
                   required
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
+                  className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
                 />
               </div>
             </div>
@@ -1906,7 +2360,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             <button
               type="submit"
               disabled={savingVenue}
-              className="w-full min-h-[44px] rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[44px] rounded-lg bg-[#EA580C]/95 hover:bg-[#EA580C] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>
@@ -1919,21 +2373,53 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
             </button>
           </form>
 
-          <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-            <h3 className="font-display text-base font-bold text-[#0A0F1A]">
-              Registered Campus Venues ({venuesList.length})
-            </h3>
+          <div className={`lg:col-span-7 ${glassCard} p-6 space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-display text-base font-bold text-white">
+                Registered Campus Venues ({venuesList.length})
+              </h3>
+              {venuesList.length > 0 && (
+                confirmBulkAction === 'venues' ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={bulkRemoving}
+                      onClick={handleRemoveAllVenues}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {bulkRemoving ? 'Removing...' : 'Confirm Remove All Venues'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkAction(null)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkAction('venues')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove All Venues</span>
+                  </button>
+                )
+              )}
+            </div>
             {venuesList.length === 0 ? (
-              <p className="text-sm text-slate-500">No venues registered yet.</p>
+              <p className="text-sm text-slate-300">No venues registered yet.</p>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-white/10">
                 {venuesList.map((v) => (
                   <div key={v.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-bold text-[#0A0F1A]">
-                        {v.name} <span className="text-xs font-normal text-slate-500">· {v.building}</span>
+                      <div className="text-sm font-bold text-white">
+                        {v.name} <span className="text-xs font-normal text-slate-300">· {v.building}</span>
                       </div>
-                      <div className="text-xs text-slate-600 font-mono-tabular">
+                      <div className="text-xs text-slate-300 font-mono-tabular">
                         {v.campusZone} · Wi-Fi: {v.wifiSsid} · Capacity: {v.capacity}
                       </div>
                     </div>
@@ -1941,7 +2427,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleEditVenue(v)}
-                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-[#0A0F1A] hover:bg-slate-100 flex items-center gap-1 cursor-pointer"
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-white/25 text-xs font-semibold text-white hover:bg-white/10 flex items-center gap-1 cursor-pointer"
                       >
                         <Pencil className="w-3 h-3" />
                         <span>Edit</span>
@@ -1949,7 +2435,7 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleDeleteVenue(v)}
-                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#EA580C]/40 text-xs font-semibold text-[#EA580C] hover:bg-orange-50 flex items-center gap-1 cursor-pointer"
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                         <span>Remove</span>
@@ -1965,107 +2451,285 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
 
       {/* TAB 5: WI-FI & POLICY THRESHOLDS */}
       {activeTab === 'wifi' && (
-        <form
-          onSubmit={handleSaveSettings}
-          className="bg-white rounded-xl border border-slate-200 p-6 max-w-3xl space-y-4"
-        >
-          <h3 className="font-display text-base font-bold text-[#0A0F1A]">
-            Campus Wi-Fi Allowlist &amp; Threshold Policies
-          </h3>
-          <div className="space-y-1.5">
-            <label htmlFor="policy-campus" className="block text-xs font-semibold text-[#0A0F1A]">
-              Campus Name
-            </label>
-            <input
-              id="policy-campus"
-              value={campusName}
-              onChange={(e) => setCampusName(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 text-sm"
-            />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 space-y-6">
+            <form
+              onSubmit={handleAddWifiNetwork}
+              className={`${glassCard} p-6 space-y-4`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Wifi className="w-5 h-5 text-[#38BDF8]" />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      Register Campus Wi-Fi &amp; GPS Location
+                    </h3>
+                    <p className="text-xs text-slate-300">
+                      Students must connect to a registered Wi-Fi within its GPS radius to take attendance.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="wifi-ssid-add" className="block text-xs font-semibold text-slate-100">
+                    Wi-Fi SSID
+                  </label>
+                  <input
+                    id="wifi-ssid-add"
+                    value={wifiSsidInput}
+                    onChange={(e) => setWifiSsidInput(e.target.value)}
+                    placeholder="e.g. UDSM-CoICT-5GHz"
+                    required
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="wifi-loc-add" className="block text-xs font-semibold text-slate-100">
+                    Wi-Fi Location / Area
+                  </label>
+                  <input
+                    id="wifi-loc-add"
+                    value={wifiLocationInput}
+                    onChange={(e) => setWifiLocationInput(e.target.value)}
+                    placeholder="e.g. CoICT Block B"
+                    required
+                    className={`w-full min-h-[42px] px-3 text-sm ${glassInput}`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="wifi-lat-add" className="block text-xs font-semibold text-slate-100">
+                    GPS Latitude
+                  </label>
+                  <input
+                    id="wifi-lat-add"
+                    type="number"
+                    step="any"
+                    value={wifiLatInput}
+                    onChange={(e) => setWifiLatInput(e.target.value)}
+                    required
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-xs ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="wifi-lng-add" className="block text-xs font-semibold text-slate-100">
+                    GPS Longitude
+                  </label>
+                  <input
+                    id="wifi-lng-add"
+                    type="number"
+                    step="any"
+                    value={wifiLngInput}
+                    onChange={(e) => setWifiLngInput(e.target.value)}
+                    required
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-xs ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="wifi-rad-add" className="block text-xs font-semibold text-slate-100">
+                    GPS Radius (m)
+                  </label>
+                  <input
+                    id="wifi-rad-add"
+                    type="number"
+                    min={10}
+                    max={5000}
+                    value={wifiRadiusInput}
+                    onChange={(e) => setWifiRadiusInput(Number(e.target.value))}
+                    required
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-xs ${glassInput}`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCaptureCurrentGpsForWifi}
+                  disabled={capturingWifiGps}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg border border-white/25 bg-white/[0.06] hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>{capturingWifiGps ? 'Reading GPS...' : 'Use My Current GPS'}</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingWifi}
+                  className="flex-1 min-h-[42px] px-4 py-2 rounded-lg bg-[#0056D2]/90 hover:bg-[#0056D2] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{savingWifi ? 'Saving Wi-Fi...' : 'Add Registered Wi-Fi'}</span>
+                </button>
+              </div>
+            </form>
+
+            <form
+              onSubmit={handleSaveSettings}
+              className={`${glassCard} p-6 space-y-4`}
+            >
+              <h3 className="font-display text-base font-bold text-white">
+                Campus Attendance Policy Thresholds
+              </h3>
+              <div className="space-y-1.5">
+                <label htmlFor="policy-campus" className="block text-xs font-semibold text-slate-100">
+                  Campus Name
+                </label>
+                <input
+                  id="policy-campus"
+                  value={campusName}
+                  onChange={(e) => setCampusName(e.target.value)}
+                  className={`w-full min-h-[44px] px-3.5 text-sm ${glassInput}`}
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-100">
+                    Default Radius (m)
+                  </label>
+                  <input
+                    type="number"
+                    value={radiusMeters}
+                    onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-100">
+                    Lecture Late (m)
+                  </label>
+                  <input
+                    type="number"
+                    value={lateLecture}
+                    onChange={(e) => setLateLecture(Number(e.target.value))}
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-100">
+                    Tutorial Late (m)
+                  </label>
+                  <input
+                    type="number"
+                    value={lateTutorial}
+                    onChange={(e) => setLateTutorial(Number(e.target.value))}
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-100">
+                    Practical Late (m)
+                  </label>
+                  <input
+                    type="number"
+                    value={latePractical}
+                    onChange={(e) => setLatePractical(Number(e.target.value))}
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-100">
+                    Exam Min (%)
+                  </label>
+                  <input
+                    type="number"
+                    value={examThreshold}
+                    onChange={(e) => setExamThreshold(Number(e.target.value))}
+                    className={`w-full min-h-[42px] px-3 font-mono-tabular text-sm ${glassInput}`}
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#EA580C]/95 hover:bg-[#EA580C] text-white text-sm font-semibold cursor-pointer"
+              >
+                {savingSettings ? 'Saving Policy...' : 'Save Policy Thresholds'}
+              </button>
+            </form>
           </div>
-          <div className="space-y-1.5">
-            <label htmlFor="policy-ssids" className="block text-xs font-semibold text-[#0A0F1A]">
-              Authorized Campus Wi-Fi SSIDs (comma-separated)
-            </label>
-            <input
-              id="policy-ssids"
-              value={ssidsText}
-              onChange={(e) => setSsidsText(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 font-mono-tabular text-sm"
-            />
+
+          <div className={`lg:col-span-6 ${glassCard} p-6 space-y-4 self-start`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-display text-base font-bold text-white">
+                Registered Wi-Fi Networks ({(settings.wifiNetworks || []).length})
+              </h3>
+              {(settings.wifiNetworks || []).length > 0 && (
+                confirmBulkAction === 'wifi' ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={bulkRemoving}
+                      onClick={handleRemoveAllWifiNetworks}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {bulkRemoving ? 'Removing...' : 'Confirm Remove All Wi-Fi'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkAction(null)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkAction('wifi')}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove All Wi-Fi</span>
+                  </button>
+                )
+              )}
+            </div>
+
+            {(settings.wifiNetworks || []).length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#EA580C]/20 border border-[#FB923C]/40 text-xs text-orange-100 leading-relaxed">
+                No campus Wi-Fi networks are registered yet. Add a Wi-Fi SSID and its GPS location on the left so students can connect and verify attendance.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/10">
+                {(settings.wifiNetworks || []).map((w) => (
+                  <div key={w.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-white font-mono-tabular">
+                        {w.ssid}
+                      </div>
+                      <div className="text-xs text-slate-300">
+                        {w.locationName} · GPS{' '}
+                        <span className="font-mono-tabular text-white">
+                          {w.latitude}, {w.longitude}
+                        </span>{' '}
+                        · Radius <span className="font-mono-tabular font-semibold text-[#38BDF8]">{w.radiusMeters}m</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveWifiNetwork(w)}
+                      className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#FB923C]/50 text-xs font-semibold text-[#FB923C] hover:bg-[#EA580C]/20 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#0A0F1A]">
-                Geofence (m)
-              </label>
-              <input
-                type="number"
-                value={radiusMeters}
-                onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#0A0F1A]">
-                Lecture Late (m)
-              </label>
-              <input
-                type="number"
-                value={lateLecture}
-                onChange={(e) => setLateLecture(Number(e.target.value))}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#0A0F1A]">
-                Tutorial Late (m)
-              </label>
-              <input
-                type="number"
-                value={lateTutorial}
-                onChange={(e) => setLateTutorial(Number(e.target.value))}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#0A0F1A]">
-                Practical Late (m)
-              </label>
-              <input
-                type="number"
-                value={latePractical}
-                onChange={(e) => setLatePractical(Number(e.target.value))}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#0A0F1A]">
-                Exam Eligibility (%)
-              </label>
-              <input
-                type="number"
-                value={examThreshold}
-                onChange={(e) => setExamThreshold(Number(e.target.value))}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 font-mono-tabular text-sm"
-              />
-            </div>
-          </div>
-          <button
-            type="submit"
-            disabled={savingSettings}
-            className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white text-sm font-semibold cursor-pointer"
-          >
-            {savingSettings ? 'Saving Policy...' : 'Save Campus Wi-Fi & Policy Settings'}
-          </button>
-        </form>
+        </div>
       )}
 
       {/* TAB 6: AUDIT TRAIL */}
       {activeTab === 'audit' && (
-        <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+        <div className={`${glassCard} p-6 space-y-4`}>
           <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-bold text-[#0A0F1A]">
+            <h3 className="font-display text-base font-bold text-white">
               System Audit Trail ({auditLogs.length})
             </h3>
             <button
@@ -2086,26 +2750,26 @@ export const AdminConsoleView: React.FC<AdminConsoleViewProps> = ({
                 a.click();
                 URL.revokeObjectURL(url);
               }}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#0A0F1A] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#0056D2]/90 hover:bg-[#0056D2] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export Audit CSV</span>
             </button>
           </div>
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-white/10">
             {auditLogs.map((log) => (
               <div key={log.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <div>
-                  <span className="font-mono-tabular text-xs font-bold text-[#0056D2] uppercase">
+                  <span className="font-mono-tabular text-xs font-bold text-[#38BDF8] uppercase">
                     {log.action}
                   </span>
-                  <span className="text-xs text-slate-500"> · {log.actorEmail}</span>
-                  <p className="text-sm text-[#0A0F1A] mt-0.5">{log.details}</p>
+                  <span className="text-xs text-slate-300"> · {log.actorEmail}</span>
+                  <p className="text-sm text-white mt-0.5">{log.details}</p>
                 </div>
                 {(log.oldValue || log.newValue) && (
-                  <div className="font-mono-tabular text-xs text-slate-500">
+                  <div className="font-mono-tabular text-xs text-slate-300">
                     {log.oldValue ? `${log.oldValue} → ` : ''}
-                    <span className="text-[#EA580C] font-semibold">{log.newValue}</span>
+                    <span className="text-[#FB923C] font-semibold">{log.newValue}</span>
                   </div>
                 )}
               </div>

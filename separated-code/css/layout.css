@@ -1,0 +1,323 @@
+/* Button Variants */
+.btn-primary {
+  background-color: var(--udsm-orange);
+  color: var(--text-inverse);
+}
+.btn-primary:hover {
+  background-color: var(--udsm-orange-dark);
+}
+
+.btn-blue {
+  background-color: var(--udsm-blue);
+  color: var(--text-inverse);
+}
+.btn-blue:hover {
+  background-color: var(--udsm-blue-dark);
+}
+
+.btn-black {
+  background-color: var(--udsm-black);
+  color: var(--text-inverse);
+}
+
+.btn-outline {
+  background-color: var(--bg-surface);
+  border-color: #CBD5E1;
+  color: var(--text-primary);
+}
+
+/* Auth Screen Split Layout with Campus Backdrop */
+.auth-shell {
+  position: relative;
+  min-height: 100vh;
+  background-color: var(--udsm-black);
+  color: var(--text-inverse);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow-x: hidden;
+}
+
+.auth-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+.auth-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+}
+
+.auth-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(95deg, rgba(10, 15, 26, 0.94) 0%, rgba(10, 15, 26, 0.82) 55%, rgba(0, 86, 210, 0.48) 100%);
+}
+
+.auth-header,
+.auth-main,
+.auth-footer {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem;
+}
+
+.auth-main {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2.5rem;
+  align-items: center;
+}
+
+@media (min-width: 960px) {
+  .auth-main {
+    grid-template-columns: 1.1fr 0.9fr;
+  }
+}
+
+.auth-card {
+  background-color: rgba(17, 24, 39, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-lg);
+  padding: 1.75rem;
+}
+
+.auth-card label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #E2E8F0;
+  margin-bottom: 0.35rem;
+}
+
+.auth-card input,
+.auth-card select {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--text-inverse);
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35rem;
+  background-color: rgba(255, 255, 255, 0.06);
+  padding: 0.25rem;
+  border-radius: var(--radius-sm);
+  margin-bottom: 1.25rem;
+}
+
+.auth-tab {
+  min-height: 38px;
+  background: transparent;
+  color: #CBD5E1;
+  font-size: 0.8125rem;
+}
+
+.auth-tab.is-active {
+  background-color: var(--udsm-blue);
+  color: var(--text-inverse);
+}
+
+/* Dashboard Top Navigation & Hero */
+.top-nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: var(--udsm-black);
+  color: var(--text-inverse);
+  border-bottom: 1px solid #1E293B;
+}
+
+.top-nav-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.nav-links {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+}
+
+.nav-link {
+  background: transparent;
+  color: #CBD5E1;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0.4rem 0.2rem;
+}
+
+.nav-link.is-active {
+  color: var(--text-inverse);
+  border-bottom-color: var(--udsm-orange);
+}
+
+.hero-banner {
+  position: relative;
+  background-color: var(--udsm-black);
+  color: var(--text-inverse);
+  padding: 1.5rem;
+  overflow: hidden;
+  border-bottom: 1px solid #1E293B;
+}
+
+.hero-banner-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 1440px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* Sofascore-Inspired 3-Column Dashboard Grid */
+.dashboard-grid {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.5rem;
+}
+
+@media (min-width: 1024px) {
+  .dashboard-grid {
+    grid-template-columns: 260px minmax(0, 1fr) 360px;
+    align-items: start;
+  }
+}
+
+.panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1.25rem;
+}
+
+.panel-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--udsm-black);
+  margin-bottom: 0.875rem;
+}
+
+.session-row {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.875rem 1rem;
+  margin-bottom: 0.625rem;
+  color: var(--text-primary);
+}
+
+.session-row.is-selected {
+  border-color: var(--udsm-blue);
+  background-color: var(--udsm-blue-soft);
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.status-open {
+  background-color: var(--udsm-orange-soft);
+  color: var(--udsm-orange-dark);
+}
+
+.status-scheduled {
+  background-color: var(--udsm-blue-soft);
+  color: var(--udsm-blue);
+}
+
+.status-closed {
+  background-color: #F1F5F9;
+  color: var(--udsm-slate-muted);
+}
+
+.alert-banner {
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  margin-bottom: 1rem;
+}
+
+.alert-error {
+  background-color: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #991B1B;
+}
+
+.alert-info {
+  background-color: var(--udsm-blue-soft);
+  border: 1px solid #BFDBFE;
+  color: #1E3A8A;
+}
+
+.field-stack {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(10, 15, 26, 0.76);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 50;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 540px;
+  background-color: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  border: 1px solid var(--border-subtle);
+}
+
+.camera-frame {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background-color: var(--udsm-black);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 2px solid var(--udsm-blue);
+}
+
+.camera-frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hidden {
+  display: none !important;
+}

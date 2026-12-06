@@ -6,12 +6,14 @@ import {
   RefreshCw,
   ScanFace,
   ShieldCheck,
+  Trash2,
   Wifi,
   X,
   AlertTriangle,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import {
+  AttemptStatus,
   AttendanceSession,
   BiometricTemplate,
   SystemSettings,
@@ -71,9 +73,16 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
   const [consentChecked, setConsentChecked] = useState(profile.consentAccepted);
 
   // Check-in state
-  const [selectedSsid, setSelectedSsid] = useState<string>(
-    session?.wifiSsid || settings.allowedSsids[0] || 'UDSM-CoICT-5GHz'
-  );
+  const registeredWifis = settings.wifiNetworks || [];
+  const [selectedSsid, setSelectedSsid] = useState<string>(() => {
+    if (
+      session?.wifiSsid &&
+      registeredWifis.some((w) => w.ssid.toLowerCase() === session.wifiSsid.toLowerCase())
+    ) {
+      return session.wifiSsid;
+    }
+    return registeredWifis[0]?.ssid || '';
+  });
   const [presenceResult, setPresenceResult] = useState<PresenceCheckResult | null>(null);
   const [challenge, setChallenge] = useState<LivenessChallenge>(() =>
     pickRandomLivenessChallenge()
@@ -83,6 +92,32 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
   const [lockedForManual, setLockedForManual] = useState(false);
 
   const isStudent = profile.role === 'student';
+
+  useEffect(() => {
+    if (!isStudent || mode !== 'checkin' || !session?.id) return;
+    let active = true;
+    async function loadAttemptState() {
+      try {
+        const res = await apiRequest<AttemptStatus>(
+          `/api/sessions/${session!.id}/attempt-status`
+        );
+        if (!active) return;
+        setAttempts(res.attempts);
+        if (res.escalated) {
+          setLockedForManual(true);
+          setStatusMessage(
+            'Maximum 3 automated attempts reached. Your verification has been flagged and routed to your lecturer for a manual mark.'
+          );
+        }
+      } catch {
+        // Ignore transient fetch errors
+      }
+    }
+    void loadAttemptState();
+    return () => {
+      active = false;
+    };
+  }, [isStudent, mode, session]);
 
   useEffect(() => {
     if (!isStudent) return;
@@ -120,6 +155,21 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
       }
     };
   }, [isStudent]);
+
+  const handleDeleteOwnTemplate = async () => {
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      await apiRequest(`/api/biometrics/${profile.uid}`, { method: 'DELETE' });
+      onProfileUpdated?.({ hasBiometricTemplate: false });
+      setCapturedVectors([]);
+      onSuccess('Your encrypted facial template was deleted as requested.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Unable to delete facial template.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleCaptureEnrollAngle = async () => {
     if (!videoRef.current || !cameraReady) return;
@@ -194,8 +244,8 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
 
   const handleVerifyCheckIn = async () => {
     if (!session) return;
-    if (!presenceResult?.overallVerified) {
-      setErrorBanner('Verify campus Wi-Fi or location presence before face verification.');
+    if (!presenceResult?.overallVerified || !presenceResult.wifiAuthorized || !presenceResult.geofenceVerified) {
+      setErrorBanner('Connect to a registered campus Wi-Fi network and verify GPS location within its coverage radius before taking attendance.');
       return;
     }
     if (!videoRef.current || !cameraReady) {
@@ -249,6 +299,8 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
         body: JSON.stringify({
           faceMatchScore: matchScore,
           wifiSsid: presenceResult.wifiSsid,
+          latitude: presenceResult.latitude,
+          longitude: presenceResult.longitude,
           locationVerified: true,
           distanceMeters: presenceResult.distanceMeters,
           livenessPassed: true,
@@ -256,23 +308,46 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
       });
 
       onSuccess(
-        `Check-in verified as ${saved.status.toUpperCase()} (${matchScore}% facial match · ${presenceResult.wifiSsid}).`
+        `Check-in verified as ${saved.status.toUpperCase()} (${matchScore}% facial match · ${presenceResult.wifiSsid} · ${presenceResult.distanceMeters}m GPS).`
       );
     } catch (err) {
-      const nextAttempts = attempts + 1;
-      setAttempts(nextAttempts);
+      const typed = err as Error & { status?: number };
+      const msg = typed instanceof Error ? typed.message : 'Verification failed.';
       setChallenge(pickRandomLivenessChallenge());
       setBaselineGrid(null);
 
-      const msg = err instanceof Error ? err.message : 'Verification failed.';
-      setErrorBanner(msg);
-
-      if (nextAttempts >= 3) {
-        setLockedForManual(true);
-        setStatusMessage(
-          'Maximum 3 automated attempts reached. Please ask your lecturer to record manual attendance.'
-        );
+      // Do not escalate Wi-Fi/GPS rejections (HTTP 403) into biometric manual fallback
+      if (typed.status !== 403) {
+        try {
+          const tracked = await apiRequest<AttemptStatus>(
+            `/api/sessions/${session.id}/checkin-failed`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ reason: msg }),
+            }
+          );
+          setAttempts(tracked.attempts);
+          if (tracked.escalated) {
+            setLockedForManual(true);
+            setStatusMessage(
+              'Maximum 3 automated attempts reached. Flagged and routed to your lecturer for manual review.'
+            );
+          }
+        } catch {
+          const nextAttempts = attempts + 1;
+          setAttempts(nextAttempts);
+          if (nextAttempts >= 3) {
+            setLockedForManual(true);
+            setStatusMessage(
+              'Maximum 3 automated attempts reached. Flagged and routed to your lecturer for manual review.'
+            );
+          }
+        }
+      } else {
+        setPresenceResult(null);
       }
+
+      setErrorBanner(msg);
     } finally {
       setBusy(false);
     }
@@ -280,24 +355,24 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0A0F1A]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#040812]/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="verification-modal-title"
     >
-      <div className="bg-white text-[#0A0F1A] w-full max-w-2xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-auto">
-        <div className="bg-[#0A0F1A] text-white px-6 py-4 flex items-center justify-between gap-4">
+      <div className="bg-[#07152B]/60 backdrop-blur-xl text-white w-full max-w-2xl rounded-2xl border border-[#60A5FA]/35 shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden my-auto">
+        <div className="bg-white/[0.06] border-b border-white/15 text-white px-6 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#0056D2] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-[#0056D2]/85 border border-white/25 flex items-center justify-center">
               <ScanFace className="w-5 h-5 text-white" aria-hidden="true" />
             </div>
             <div>
-              <h2 id="verification-modal-title" className="font-display text-base font-bold">
+              <h2 id="verification-modal-title" className="font-display text-base font-bold text-white">
                 {mode === 'enroll'
                   ? 'Biometric Face Template Enrollment'
                   : `Check-In · ${session?.courseCode} (${session?.room})`}
               </h2>
-              <p className="text-xs text-slate-300">
+              <p className="text-xs text-slate-200">
                 {mode === 'enroll'
                   ? `Student: ${profile.displayName} (${profile.registrationNumber || 'Pending Reg. No.'}) · No raw photos saved`
                   : `Verifying ${profile.displayName} (${profile.registrationNumber || 'Student'}) · ${session?.startTime}–${session?.endTime}`}
@@ -308,7 +383,7 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
             type="button"
             onClick={onClose}
             aria-label="Close verification modal"
-            className="w-10 h-10 rounded-lg hover:bg-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+            className="w-10 h-10 rounded-lg hover:bg-white/10 flex items-center justify-center text-slate-200 hover:text-white cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -316,13 +391,13 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
 
         {!isStudent ? (
           <div className="p-6 space-y-4">
-            <div className="p-4 rounded-xl bg-orange-50 border border-[#EA580C]/40 text-sm text-[#9A3412]">
+            <div className="p-4 rounded-xl bg-[#EA580C]/20 border border-[#EA580C]/50 text-sm text-orange-100">
               Face registration and biometric attendance check-in are reserved exclusively for student accounts.
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] px-4 py-2 rounded-lg bg-[#0A0F1A] text-white text-sm font-semibold cursor-pointer"
+              className="min-h-[42px] px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-white text-sm font-semibold cursor-pointer"
             >
               Close
             </button>
@@ -332,17 +407,17 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
           {errorBanner && (
             <div
               role="alert"
-              className="p-3.5 rounded-lg bg-orange-50 border border-[#EA580C]/40 text-sm text-[#9A3412] flex items-start gap-2.5"
+              className="p-3.5 rounded-lg bg-[#EA580C]/25 border border-[#EA580C]/60 text-sm text-orange-100 flex items-start gap-2.5"
             >
-              <AlertTriangle className="w-4 h-4 text-[#EA580C] shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertTriangle className="w-4 h-4 text-[#FB923C] shrink-0 mt-0.5" aria-hidden="true" />
               <span>{errorBanner}</span>
             </div>
           )}
 
-          <div className="relative rounded-xl overflow-hidden bg-[#0A0F1A] aspect-video flex items-center justify-center">
+          <div className="relative rounded-xl overflow-hidden bg-[#0A0F1A]/80 border border-white/15 aspect-video flex items-center justify-center">
             {cameraError ? (
-              <div className="p-6 text-center text-sm text-slate-300 space-y-2">
-                <Camera className="w-8 h-8 text-[#EA580C] mx-auto" />
+              <div className="p-6 text-center text-sm text-slate-200 space-y-2">
+                <Camera className="w-8 h-8 text-[#FB923C] mx-auto" />
                 <p>{cameraError}</p>
               </div>
             ) : (
@@ -357,15 +432,15 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                   className="pointer-events-none absolute inset-0 flex items-center justify-center"
                   aria-hidden="true"
                 >
-                  <div className="w-44 h-56 rounded-full border-2 border-dashed border-[#0056D2] shadow-[0_0_0_9999px_rgba(10,15,26,0.42)]" />
+                  <div className="w-44 h-56 rounded-full border-2 border-dashed border-[#38BDF8] shadow-[0_0_0_9999px_rgba(10,15,26,0.42)]" />
                 </div>
-                <div className="absolute bottom-3 inset-x-4 flex items-center justify-between text-xs text-white bg-[#0A0F1A]/80 px-3 py-2 rounded-lg">
+                <div className="absolute bottom-3 inset-x-4 flex items-center justify-between text-xs text-white bg-[#0A0F1A]/75 backdrop-blur-sm border border-white/15 px-3 py-2 rounded-lg">
                   <span className="font-medium truncate">
                     {mode === 'enroll'
                       ? ENROLL_ANGLES[Math.min(capturedVectors.length, 2)]
                       : `Liveness Prompt: ${challenge.prompt}`}
                   </span>
-                  <span className="font-mono-tabular text-[#EA580C] font-semibold shrink-0 ml-2">
+                  <span className="font-mono-tabular text-[#FB923C] font-semibold shrink-0 ml-2">
                     {mode === 'enroll'
                       ? `${capturedVectors.length}/3`
                       : `Attempt ${attempts}/3`}
@@ -375,41 +450,55 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
             )}
           </div>
 
-          <p className="text-sm text-slate-700">{statusMessage}</p>
+          <p className="text-sm text-slate-200">{statusMessage}</p>
 
           {mode === 'enroll' ? (
             <div className="space-y-4">
-              <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#F6F8FB] border border-slate-200 cursor-pointer">
+              <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-white/[0.06] border border-white/15 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={consentChecked}
                   onChange={(e) => setConsentChecked(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#EA580C]"
+                  className="mt-0.5 w-4 h-4 accent-[#38BDF8]"
                 />
-                <span className="text-xs text-slate-700 leading-relaxed">
+                <span className="text-xs text-slate-200 leading-relaxed">
                   I consent to creating an encrypted 64-number facial descriptor for attendance verification under UDSM policy and Tanzania PDPA 2022. Raw images are deleted immediately.
                 </span>
               </label>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCapturedVectors([]);
-                    setErrorBanner(null);
-                    setStatusMessage('Reset angles. Center your face and capture angle 1 of 3.');
-                  }}
-                  className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-[#0A0F1A] hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>Reset Angles</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCapturedVectors([]);
+                      setErrorBanner(null);
+                      setStatusMessage('Reset angles. Center your face and capture angle 1 of 3.');
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-lg border border-white/25 bg-white/[0.06] text-sm font-semibold text-white hover:bg-white/15 flex items-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Reset Angles</span>
+                  </button>
+
+                  {profile.hasBiometricTemplate && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteOwnTemplate}
+                      disabled={busy}
+                      className="min-h-[44px] px-3.5 py-2 rounded-lg border border-[#FB923C]/50 bg-[#EA580C]/15 text-xs font-semibold text-orange-200 hover:bg-[#EA580C]/25 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Delete My Template</span>
+                    </button>
+                  )}
+                </div>
 
                 <button
                   type="button"
                   onClick={handleCaptureEnrollAngle}
                   disabled={!cameraReady || busy}
-                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white text-sm font-display font-semibold flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#0056D2] hover:bg-[#0044A8] disabled:opacity-50 text-white text-sm font-display font-semibold flex items-center gap-2 cursor-pointer"
                 >
                   <Camera className="w-4 h-4" />
                   <span>
@@ -424,53 +513,85 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-[#F6F8FB] border border-slate-200 space-y-3">
+              <div className="p-4 rounded-xl bg-white/[0.06] border border-white/15 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[#0A0F1A]">
-                    <Wifi className="w-4 h-4 text-[#0056D2]" aria-hidden="true" />
-                    <span>Step 1 · Campus Wi-Fi &amp; Geofence Check</span>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <Wifi className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                    <span>Step 1 · Registered Wi-Fi &amp; Wi-Fi GPS Check</span>
                   </div>
                   {presenceResult && (
                     <span
                       className={`text-xs font-semibold flex items-center gap-1 ${
-                        presenceResult.overallVerified ? 'text-[#0056D2]' : 'text-[#EA580C]'
+                        presenceResult.overallVerified ? 'text-[#34D399]' : 'text-[#FB923C]'
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      {presenceResult.overallVerified ? 'Authenticated' : 'Unverified'}
+                      {presenceResult.overallVerified ? 'Wi-Fi & GPS Verified' : 'Blocked'}
                     </span>
                   )}
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <select
-                    aria-label="Select connected campus Wi-Fi SSID"
-                    value={selectedSsid}
-                    onChange={(e) => setSelectedSsid(e.target.value)}
-                    className="flex-1 min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-mono-tabular text-[#0A0F1A]"
-                  >
-                    {settings.allowedSsids.map((ssid) => (
-                      <option key={ssid} value={ssid}>
-                        {ssid}
-                      </option>
-                    ))}
-                    <option value="External-Mobile-4G">External-Mobile-4G (Off-Campus)</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={handleRunPresenceStep}
-                    disabled={busy}
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0056D2] hover:bg-[#0044A8] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
-                  >
-                    <MapPin className="w-4 h-4" />
-                    <span>Authenticate Wi-Fi</span>
-                  </button>
-                </div>
+                {registeredWifis.length === 0 ? (
+                  <div className="p-3 rounded-lg bg-[#EA580C]/20 border border-[#EA580C]/50 text-xs text-orange-100">
+                    No registered campus Wi-Fi networks have been configured yet. Attendance is blocked until an administrator or lecturer registers a Wi-Fi network with its GPS coordinates.
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        aria-label="Select connected campus Wi-Fi SSID"
+                        value={selectedSsid}
+                        onChange={(e) => {
+                          setSelectedSsid(e.target.value);
+                          setPresenceResult(null);
+                          setErrorBanner(null);
+                        }}
+                        className="flex-1 min-h-[44px] px-3 py-2 rounded-lg border border-white/25 bg-[#0A0F1A]/75 text-sm font-mono-tabular text-white"
+                      >
+                        {registeredWifis.map((w) => (
+                          <option key={w.id} value={w.ssid} className="bg-[#0A0F1A] text-white">
+                            {w.ssid} · {w.locationName} ({w.radiusMeters}m GPS)
+                          </option>
+                        ))}
+                        <option value="Unregistered-WiFi" className="bg-[#0A0F1A] text-white">
+                          Not connected / External Wi-Fi (Blocked)
+                        </option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleRunPresenceStep}
+                        disabled={busy}
+                        className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0056D2] hover:bg-[#0044A8] text-white text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                      >
+                        <MapPin className="w-4 h-4" />
+                        <span>Verify Wi-Fi &amp; GPS</span>
+                      </button>
+                    </div>
 
-                {presenceResult && (
-                  <p className="text-xs text-slate-600">{presenceResult.summary}</p>
+                    {presenceResult && (
+                      <div className="text-xs text-slate-200 space-y-1">
+                        <p>{presenceResult.summary}</p>
+                        {presenceResult.latitude !== undefined && presenceResult.longitude !== undefined && (
+                          <p className="font-mono-tabular text-[11px] text-slate-300">
+                            Device GPS: {presenceResult.latitude}, {presenceResult.longitude} · Distance to Wi-Fi AP: {presenceResult.distanceMeters}m
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
+
+              {lockedForManual && (
+                <div className="p-4 rounded-xl bg-[#EA580C]/20 border border-[#EA580C]/50 text-xs text-orange-100 space-y-1">
+                  <div className="font-bold uppercase text-[#FB923C]">
+                    Flagged for Lecturer Manual Review (3/3 Attempts)
+                  </div>
+                  <p>
+                    To resist false rejections under difficult lighting or campus Wi-Fi load, your check-in attempt has been flagged and routed directly to {session?.lecturerName || 'your course lecturer'} in the live roster.
+                  </p>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
@@ -483,7 +604,7 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                     }
                   }}
                   disabled={lockedForManual}
-                  className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-[#0A0F1A] hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-lg border border-white/25 bg-white/[0.06] text-sm font-semibold text-white hover:bg-white/15 flex items-center gap-2 cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4" />
                   <span>New Liveness Prompt</span>
@@ -493,12 +614,12 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                   type="button"
                   onClick={handleVerifyCheckIn}
                   disabled={!cameraReady || busy || lockedForManual || !presenceResult?.overallVerified}
-                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-50 text-white text-sm font-display font-semibold flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#0056D2] hover:bg-[#0044A8] disabled:opacity-50 text-white text-sm font-display font-semibold flex items-center gap-2 cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>
                     {lockedForManual
-                      ? 'Ask Lecturer for Manual Mark'
+                      ? 'Flagged for Lecturer Review'
                       : busy
                         ? 'Verifying Liveness & Face...'
                         : 'Verify Liveness & Mark Attendance'}

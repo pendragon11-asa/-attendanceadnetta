@@ -1,0 +1,23 @@
+{
+  "brand": "UDSM Smart Academic Presence Verification System",
+  "institution": "University of Dar es Salaam (CoICT)",
+  "palette": {
+    "primaryBlue": "#0056D2",
+    "primaryBlack": "#0A0F1A",
+    "accentOrange": "#EA580C",
+    "canvasBackground": "#F6F8FB",
+    "surfaceCard": "#FFFFFF",
+    "hairlineBorder": "#E2E8F0",
+    "textMuted": "#475569"
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans",
+    "body": "DM Sans",
+    "tabularMono": "JetBrains Mono"
+  },
+  "accessibility": {
+    "minimumTouchTargetPx": 44,
+    "contrastTarget": "WCAG AA (4.5:1 body, 3:1 large)",
+    "focusRingColor": "#EA580C"
+  }
+}

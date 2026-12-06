@@ -48,66 +48,74 @@ export async function runCampusPresenceCheck(
   const connectionType = nav.connection?.type || nav.connection?.effectiveType || 'wifi';
   const downlinkMbps = nav.connection?.downlink;
 
-  const allowedSet = new Set(settings.allowedSsids.map((s) => s.trim().toLowerCase()));
   const normalizedSsid = selectedSsid.trim();
-  const ssidInAllowlist = allowedSet.has(normalizedSsid.toLowerCase());
-  const matchesSessionAp =
-    !expectedSessionSsid ||
-    normalizedSsid.toLowerCase() === expectedSessionSsid.trim().toLowerCase() ||
-    ssidInAllowlist;
-  const wifiAuthorized = Boolean(normalizedSsid) && ssidInAllowlist && matchesSessionAp;
+  const registeredWifis = settings.wifiNetworks || [];
 
-  // Query live browser geolocation with graceful fallback
+  const matchedWifi = registeredWifis.find(
+    (w) => w.ssid.trim().toLowerCase() === normalizedSsid.toLowerCase()
+  );
+
+  // If no registered Wi-Fi networks exist or selected SSID is not registered, block attendance
+  const wifiAuthorized = Boolean(normalizedSsid) && Boolean(matchedWifi);
+
   let latitude: number | undefined;
   let longitude: number | undefined;
   let distanceMeters = 0;
   let geofenceVerified = false;
+  let gpsErrorReason = '';
 
   if ('geolocation' in navigator) {
     try {
       const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
           enableHighAccuracy: true,
-          timeout: 4500,
-          maximumAge: 15000,
+          timeout: 6000,
+          maximumAge: 10000,
         });
       });
-      latitude = Number(pos.coords.latitude.toFixed(5));
-      longitude = Number(pos.coords.longitude.toFixed(5));
-      distanceMeters = haversineDistanceMeters(
-        latitude,
-        longitude,
-        settings.coictLat,
-        settings.coictLng
-      );
-      geofenceVerified = distanceMeters <= settings.maxRadiusMeters;
+      latitude = Number(pos.coords.latitude.toFixed(6));
+      longitude = Number(pos.coords.longitude.toFixed(6));
+
+      const targetLat = matchedWifi ? matchedWifi.latitude : settings.coictLat;
+      const targetLng = matchedWifi ? matchedWifi.longitude : settings.coictLng;
+      const targetRadius = matchedWifi ? matchedWifi.radiusMeters : settings.maxRadiusMeters;
+
+      distanceMeters = haversineDistanceMeters(latitude, longitude, targetLat, targetLng);
+      geofenceVerified = distanceMeters <= targetRadius;
     } catch {
-      // Geolocation declined or unavailable; Wi-Fi AP authorization serves as campus fallback per T2-03 ("on campus Wi-Fi or inside the allowed location")
-      distanceMeters = 0;
+      gpsErrorReason =
+        'Device GPS permission is required to verify your distance from the registered Wi-Fi location.';
       geofenceVerified = false;
     }
+  } else {
+    gpsErrorReason = 'Browser geolocation is not supported on this device.';
   }
 
-  // Per PDF T2-03: "student is on campus Wi-Fi or inside the allowed location"
-  const overallVerified = wifiAuthorized || geofenceVerified;
+  // Strict enforcement: student MUST be connected to a registered Wi-Fi AND inside that Wi-Fi's GPS radius
+  const overallVerified = wifiAuthorized && geofenceVerified;
 
   let summary = '';
-  if (wifiAuthorized && geofenceVerified) {
-    summary = `Verified on ${normalizedSsid} and within CoICT campus geofence (${distanceMeters}m).`;
-  } else if (wifiAuthorized) {
+  if (registeredWifis.length === 0) {
     summary =
-      latitude !== undefined
-        ? `Campus Wi-Fi (${normalizedSsid}) authenticated (GPS offset ${distanceMeters}m from CoICT beacon).`
-        : `Campus Wi-Fi (${normalizedSsid}) authenticated for session check-in.`;
-  } else if (geofenceVerified) {
-    summary = `Campus location verified (${distanceMeters}m from CoICT Kijitonyama).`;
-  } else {
-    summary = `Presence unverified: connect to an authorized UDSM campus Wi-Fi SSID or enter the ${settings.maxRadiusMeters}m geofence.`;
+      'No registered campus Wi-Fi networks are configured. Attendance cannot be taken until admin or staff registers a Wi-Fi.';
+  } else if (!wifiAuthorized) {
+    summary = `Blocked: "${normalizedSsid || 'None'}" is not a registered campus Wi-Fi. Connect to a registered Wi-Fi network first.`;
+  } else if (gpsErrorReason) {
+    summary = gpsErrorReason;
+  } else if (!geofenceVerified && matchedWifi) {
+    summary = `GPS location check failed: you are ${distanceMeters}m away from ${matchedWifi.ssid} (${matchedWifi.locationName}), outside its ${matchedWifi.radiusMeters}m radius.`;
+  } else if (matchedWifi) {
+    const sessionMismatchNote =
+      expectedSessionSsid &&
+      matchedWifi.ssid.toLowerCase() !== expectedSessionSsid.trim().toLowerCase()
+        ? ` (Session recommended: ${expectedSessionSsid})`
+        : '';
+    summary = `Verified on registered Wi-Fi ${matchedWifi.ssid} (${matchedWifi.locationName}) · GPS ${distanceMeters}m within ${matchedWifi.radiusMeters}m limit.${sessionMismatchNote}`;
   }
 
   return {
     wifiAuthorized,
-    wifiSsid: normalizedSsid,
+    wifiSsid: matchedWifi ? matchedWifi.ssid : normalizedSsid,
     connectionType,
     downlinkMbps,
     geofenceVerified,

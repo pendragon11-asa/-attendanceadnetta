@@ -28,9 +28,23 @@ export async function apiRequest<T>(
     headers,
   });
 
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text();
+  let data: Record<string, unknown> = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      data = {};
+    }
+  }
+
   if (!res.ok) {
-    const err = new Error((data as { error?: string }).error || `Request failed (${res.status})`) as Error & {
+    const message =
+      (typeof data.error === 'string' && data.error) ||
+      (res.status === 404
+        ? 'API endpoint unavailable (404). Ensure the Express backend server is running.'
+        : `Request failed (${res.status})`);
+    const err = new Error(message) as Error & {
       status?: number;
       data?: unknown;
     };

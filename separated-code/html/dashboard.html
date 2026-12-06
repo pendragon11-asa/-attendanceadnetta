@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Attendance Dashboard — UDSM Smart Attendance</title>
+    <link rel="stylesheet" href="../css/tokens.css" />
+    <link rel="stylesheet" href="../css/base.css" />
+    <link rel="stylesheet" href="../css/layout.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <strong class="font-display">UDSM Presence</strong>
+        <nav class="nav-links" aria-label="Dashboard sections">
+          <button type="button" class="nav-link is-active" data-view="live">Live Sessions</button>
+          <button type="button" class="nav-link" data-view="admin">Admin Console</button>
+        </nav>
+        <div style="display:flex;gap:0.625rem;">
+          <button type="button" id="open-enroll-btn" class="btn-primary">Enroll Face</button>
+          <button type="button" id="signout-btn" class="btn-outline" style="background:rgba(255,255,255,0.12);color:#FFF;border-color:transparent;">Sign Out</button>
+        </div>
+      </div>
+    </header>
+
+    <section class="hero-banner">
+      <div class="hero-banner-inner">
+        <div>
+          <div id="user-meta" style="font-size:0.85rem;color:#CBD5E1;">Signed in to CoICT Smart Attendance</div>
+          <h1 style="font-size:1.5rem;margin-top:0.25rem;">Live Academic Presence Monitor</h1>
+        </div>
+        <div id="wifi-pill" class="font-mono" style="font-size:0.8rem;color:#60A5FA;">Wi-Fi Policy: UDSM-CoICT-5GHz / eduroam-UDSM</div>
+      </div>
+    </section>
+
+    <!-- Live Sessions 3-Column Layout (Sofascore Pattern) -->
+    <main id="live-view" class="dashboard-grid">
+      <!-- Left Rail: Filters & Policies -->
+      <aside class="panel" aria-label="Session filters">
+        <h2 class="panel-title">Filter Sessions</h2>
+        <div class="field-stack">
+          <div>
+            <label for="filter-search">Search Course or Room</label>
+            <input id="filter-search" type="search" placeholder="CS 301, B302..." />
+          </div>
+          <div>
+            <label for="filter-status">Session Status</label>
+            <select id="filter-status">
+              <option value="all">All Statuses</option>
+              <option value="open">Open Only</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="closed">Closed</option>
+            </select>
+          </div>
+          <div>
+            <label for="filter-type">Session Type</label>
+            <select id="filter-type">
+              <option value="all">All Types</option>
+              <option value="lecture">Lecture</option>
+              <option value="tutorial">Tutorial</option>
+              <option value="practical">Practical</option>
+            </select>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Feed: Sessions List -->
+      <section class="panel" aria-label="Course sessions feed">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.875rem;">
+          <h2 class="panel-title" style="margin:0;">Academic Sessions</h2>
+          <button type="button" id="refresh-sessions-btn" class="btn-outline">Refresh</button>
+        </div>
+        <div id="sessions-list"></div>
+      </section>
+
+      <!-- Right Inspector: Selected Session & Live Roster -->
+      <aside class="panel" aria-label="Selected session inspector">
+        <h2 class="panel-title">Session Inspector</h2>
+        <div id="session-detail" style="font-size:0.875rem;color:#475569;margin-bottom:1rem;">
+          Select a session from the center list to inspect details and live attendance.
+        </div>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+          <button type="button" id="checkin-btn" class="btn-primary hidden">Face + Wi-Fi Check-In</button>
+          <button type="button" id="export-csv-btn" class="btn-black hidden">Export CSV</button>
+        </div>
+        <h3 style="font-size:0.875rem;margin-bottom:0.5rem;">Live Attendance Roster</h3>
+        <div id="session-roster" style="font-size:0.8125rem;"></div>
+      </aside>
+    </main>
+
+    <!-- Admin Management View -->
+    <section id="admin-view" class="dashboard-grid hidden" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));">
+      <div class="panel">
+        <h2 class="panel-title">Official Student Registry (CSV + Individual)</h2>
+        <form id="single-student-form" class="field-stack">
+          <input id="stu-reg" type="text" required placeholder="Reg No (e.g. 2023-04-04512)" />
+          <input id="stu-name" type="text" required placeholder="Full Name" />
+          <input id="stu-prog" type="text" required placeholder="Programme (BSc in Computer Science)" />
+          <button type="submit" class="btn-blue">Add Individual Student</button>
+        </form>
+        <hr style="margin:1rem 0;border:0;border-top:1px solid #E2E8F0;" />
+        <label for="csv-upload" style="display:block;font-size:0.8125rem;font-weight:600;margin-bottom:0.35rem;">Import Student List CSV</label>
+        <input id="csv-upload" type="file" accept=".csv,text/csv" />
+      </div>
+
+      <div class="panel">
+        <h2 class="panel-title">Create Venue / Session</h2>
+        <form id="create-venue-form" class="field-stack">
+          <input id="venue-name" type="text" required placeholder="Room Name (e.g. CoICT Hall B302)" />
+          <input id="venue-ssid" type="text" required placeholder="Wi-Fi SSID (e.g. UDSM-CoICT-5GHz)" />
+          <button type="submit" class="btn-black">Save Venue</button>
+        </form>
+        <hr style="margin:1rem 0;border:0;border-top:1px solid #E2E8F0;" />
+        <form id="create-session-form" class="field-stack">
+          <input id="sess-code" type="text" required placeholder="Course Code (e.g. CS 301)" />
+          <input id="sess-room" type="text" required placeholder="Venue / Room" />
+          <input id="sess-start" type="time" value="08:00" required />
+          <input id="sess-end" type="time" value="10:00" required />
+          <button type="submit" class="btn-primary">Create Open Session</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Biometric Verification Modal -->
+    <div id="biometric-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bio-title">
+      <div class="modal-card field-stack">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2 id="bio-title" style="font-size:1.125rem;">Student Facial Verification</h2>
+          <button type="button" id="close-bio-modal" class="btn-outline">Close</button>
+        </div>
+        <div class="camera-frame">
+          <video id="bio-video" autoplay muted playsinline></video>
+        </div>
+        <div id="bio-status" class="alert-banner alert-info">Center your face in good lighting, then click Verify.</div>
+        <button type="button" id="bio-capture-btn" class="btn-primary">Capture &amp; Verify</button>
+      </div>
+    </div>
+
+    <script type="module" src="../javascript/dashboard.js"></script>
+    <script type="module" src="../javascript/admin.js"></script>
+  </body>
+</html>

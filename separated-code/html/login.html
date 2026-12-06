@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Login &amp; Sign Up — UDSM Smart Attendance</title>
+    <link rel="stylesheet" href="../css/tokens.css" />
+    <link rel="stylesheet" href="../css/base.css" />
+    <link rel="stylesheet" href="../css/layout.css" />
+  </head>
+  <body>
+    <div class="auth-shell">
+      <div class="auth-backdrop" aria-hidden="true">
+        <img id="backdrop-img" src="/assets/aistudio/images__8__4421fc2c.jpeg" alt="UDSM CoICT Campus" />
+      </div>
+
+      <header class="auth-header">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;">
+          <strong class="font-display" style="font-size:1.125rem;">UDSM Presence · CoICT</strong>
+          <span style="font-size:0.85rem;color:#EA580C;font-weight:700;">Academic Presence Verification</span>
+        </div>
+      </header>
+
+      <main class="auth-main">
+        <section>
+          <p style="font-size:0.8rem;color:#EA580C;font-weight:700;">Face ID · Campus Wi-Fi · Live Attendance</p>
+          <h1 style="font-size:2.75rem;line-height:1.06;margin:0.5rem 0 0.75rem;">
+            Smart Presence.<br /><span style="color:#EA580C;">Verified Live.</span>
+          </h1>
+          <p style="color:#E2E8F0;max-width:24rem;">
+            Fast biometric and Wi-Fi attendance for UDSM CoICT.
+          </p>
+        </section>
+
+        <section class="auth-card" aria-label="Account authentication">
+          <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab is-active" data-auth-mode="login">Log In</button>
+            <button type="button" class="auth-tab" data-auth-mode="signup">Sign Up</button>
+            <button type="button" class="auth-tab" data-auth-mode="forgot">Reset</button>
+          </div>
+
+          <div id="auth-message" class="alert-banner hidden" role="status"></div>
+
+          <!-- Login Form -->
+          <form id="login-form" class="field-stack">
+            <div>
+              <label for="login-email">Email Address</label>
+              <input id="login-email" type="email" required placeholder="student@udsm.ac.tz" />
+            </div>
+            <div>
+              <label for="login-password">Password</label>
+              <input id="login-password" type="password" required minlength="6" placeholder="••••••••" />
+            </div>
+            <button type="submit" class="btn-primary">Sign In to Portal</button>
+          </form>
+
+          <!-- Sign-Up Form -->
+          <form id="signup-form" class="field-stack hidden">
+            <div>
+              <label for="signup-name">Full Name</label>
+              <input id="signup-name" type="text" required placeholder="Amina Hassan Juma" />
+            </div>
+            <div>
+              <label for="signup-email">University Email</label>
+              <input id="signup-email" type="email" required placeholder="amina.juma@udsm.ac.tz" />
+            </div>
+            <div>
+              <label for="signup-role">Account Role</label>
+              <select id="signup-role">
+                <option value="student">Student</option>
+                <option value="lecturer">Lecturer / Staff (Admin approval)</option>
+                <option value="admin">Administrator (Admin approval)</option>
+              </select>
+            </div>
+            <div id="student-reg-group">
+              <label for="signup-reg">Official Registration Number</label>
+              <input id="signup-reg" type="text" placeholder="2023-04-04512" />
+            </div>
+            <div>
+              <label for="signup-password">Password</label>
+              <input id="signup-password" type="password" required minlength="6" placeholder="Minimum 6 characters" />
+            </div>
+            <label style="display:flex;align-items:flex-start;gap:0.5rem;font-weight:400;">
+              <input id="signup-consent" type="checkbox" style="width:18px;min-height:18px;margin-top:2px;" />
+              <span>I consent to encrypted facial template verification and campus presence checks (PDPA 2022).</span>
+            </label>
+            <button type="submit" class="btn-primary">Create Account &amp; Send Verification Code</button>
+          </form>
+
+          <!-- Email Verification Code Form -->
+          <form id="verify-form" class="field-stack hidden">
+            <div>
+              <label for="verify-code">6-Digit Verification Code</label>
+              <input id="verify-code" class="font-mono" type="text" inputmode="numeric" required placeholder="123456" />
+            </div>
+            <button type="submit" class="btn-primary">Verify Email &amp; Enter</button>
+          </form>
+
+          <!-- Forgot / Reset Form -->
+          <form id="forgot-form" class="field-stack hidden">
+            <div>
+              <label for="forgot-email">Account Email</label>
+              <input id="forgot-email" type="email" required placeholder="name@udsm.ac.tz" />
+            </div>
+            <button type="submit" class="btn-blue">Request Password Reset Code</button>
+          </form>
+        </section>
+      </main>
+
+      <footer class="auth-footer" style="font-size:0.8rem;color:#94A3B8;">
+        University of Dar es Salaam · Super Admin: anuarisaidi11@gmail.com
+      </footer>
+    </div>
+
+    <script type="module" src="../javascript/auth.js"></script>
+  </body>
+</html>

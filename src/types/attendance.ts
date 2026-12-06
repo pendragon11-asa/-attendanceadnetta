@@ -12,6 +12,7 @@ export interface UserProfile {
   requestedRole?: 'student' | 'lecturer' | 'admin';
   status: AccountStatus;
   registrationNumber?: string;
+  staffId?: string;
   programme?: string;
   yearOfStudy?: string;
   registrarVerified?: boolean;
@@ -150,9 +151,21 @@ export interface AuditLog {
   createdAt?: unknown;
 }
 
+export interface WifiNetwork {
+  id: string;
+  ssid: string;
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface SystemSettings {
   campusName: string;
   allowedSsids: string[];
+  wifiNetworks: WifiNetwork[];
   coictLat: number;
   coictLng: number;
   maxRadiusMeters: number;
@@ -164,8 +177,79 @@ export interface SystemSettings {
   updatedAt?: unknown;
 }
 
+export interface AttemptStatus {
+  sessionId: string;
+  attempts: number;
+  maxAttempts: number;
+  escalated: boolean;
+  lastReason?: string;
+  lastAt?: string | null;
+}
+
+export interface SessionEscalation {
+  sessionId: string;
+  studentUid: string;
+  studentName: string;
+  registrationNumber: string;
+  studentEmail: string;
+  attempts: number;
+  lastReason: string;
+  escalatedAt: string;
+}
+
+export type AttendanceBandLabel = 'Excellent' | 'Very good' | 'Satisfactory' | 'Low' | 'At risk';
+
+export interface CourseAnalyticsSummary {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  programme: string;
+  lecturerName: string;
+  totalSessions: number;
+  heldSessions: number;
+  presentCount: number;
+  lateCount: number;
+  excusedCount: number;
+  absentCount: number;
+  averageRate: number;
+  remark: AttendanceBandLabel;
+}
+
+export interface StudentStandingSummary {
+  studentKey: string;
+  studentName: string;
+  registrationNumber: string;
+  programme: string;
+  attendedCount: number;
+  presentCount: number;
+  lateCount: number;
+  excusedCount: number;
+  absentCount: number;
+  totalSessions: number;
+  percentage: number;
+  bandLabel: AttendanceBandLabel;
+  examEligible: boolean;
+  coursesBreakdown: Array<{
+    courseCode: string;
+    courseTitle: string;
+    attended: number;
+    total: number;
+    percentage: number;
+    bandLabel: AttendanceBandLabel;
+  }>;
+}
+
+export interface ReportsAnalyticsResponse {
+  examEligibilityThreshold: number;
+  courseSummaries: CourseAnalyticsSummary[];
+  studentStandings: StudentStandingSummary[];
+  atRiskStudents: StudentStandingSummary[];
+  bandDistribution: Record<AttendanceBandLabel, number>;
+  escalatedCount: number;
+}
+
 export interface RemarkBand {
-  label: string;
+  label: AttendanceBandLabel;
   meaning: string;
   tone: 'blue' | 'black' | 'orange';
 }
@@ -226,7 +310,8 @@ export const CAMPUS_BACKDROPS: CampusBackdrop[] = [
 
 export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   campusName: 'University of Dar es Salaam (CoICT)',
-  allowedSsids: ['UDSM-CoICT-5GHz', 'eduroam-UDSM', 'CoICT-Lab-Net', 'UDSM-Library-WiFi'],
+  allowedSsids: [],
+  wifiNetworks: [],
   coictLat: -6.7714,
   coictLng: 39.2399,
   maxRadiusMeters: 600,

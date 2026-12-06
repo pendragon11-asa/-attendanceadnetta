@@ -1,0 +1,32 @@
+:root {
+  /* Core Institutional Palette: Blue, Black & Orange */
+  --udsm-blue: #0056D2;
+  --udsm-blue-dark: #0044A8;
+  --udsm-blue-soft: #EFF6FF;
+
+  --udsm-black: #0A0F1A;
+  --udsm-slate-dark: #111827;
+  --udsm-slate-muted: #475569;
+
+  --udsm-orange: #EA580C;
+  --udsm-orange-dark: #C2410C;
+  --udsm-orange-soft: #FFF7ED;
+
+  /* Neutrals & Surfaces */
+  --bg-canvas: #F6F8FB;
+  --bg-surface: #FFFFFF;
+  --border-subtle: #E2E8F0;
+  --text-primary: #0A0F1A;
+  --text-inverse: #FFFFFF;
+
+  /* Typography */
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing & Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --touch-min: 44px;
+}
