@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -46,6 +46,7 @@ interface SofascoreDashboardProps {
   settings: SystemSettings;
   onSettingsUpdated: (next: SystemSettings) => void;
   onProfileUpdated: (updated: Partial<UserProfile>) => void;
+  onSessionExpired?: (message?: string) => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -57,6 +58,7 @@ export const SofascoreDashboard: React.FC<SofascoreDashboardProps> = ({
   settings,
   onSettingsUpdated,
   onProfileUpdated,
+  onSessionExpired,
   onSignOut,
 }) => {
   const isStudent = profile.role === 'student';
@@ -193,7 +195,25 @@ export const SofascoreDashboard: React.FC<SofascoreDashboardProps> = ({
   const [wifiLocating, setWifiLocating] = useState(false);
   const [wifiError, setWifiError] = useState<string | null>(null);
 
+  const sessionExpiredRef = useRef(false);
+
+  const handlePossibleAuthError = useCallback(
+    (err: unknown): boolean => {
+      const typed = err as { status?: number; message?: string } | undefined;
+      if (typed?.status === 401) {
+        if (!sessionExpiredRef.current) {
+          sessionExpiredRef.current = true;
+          onSessionExpired?.(typed.message || 'Your session expired. Please sign in again.');
+        }
+        return true;
+      }
+      return false;
+    },
+    [onSessionExpired]
+  );
+
   const fetchCoreData = useCallback(async () => {
+    if (sessionExpiredRef.current) return;
     try {
       const [cList, sList, mList, settingsRes] = await Promise.all([
         apiRequest<Course[]>('/api/courses'),
@@ -213,12 +233,14 @@ export const SofascoreDashboard: React.FC<SofascoreDashboardProps> = ({
         setSelectedSessionId(null);
       }
     } catch (err) {
+      if (handlePossibleAuthError(err)) return;
       console.error('Failed to refresh live sessions:', err);
     }
-  }, [onSettingsUpdated]);
+  }, [onSettingsUpdated, handlePossibleAuthError]);
 
   const fetchSessionRecords = useCallback(
     async (sessionId: string) => {
+      if (sessionExpiredRef.current) return;
       try {
         const recs = await apiRequest<AttendanceRecord[]>(
           `/api/sessions/${sessionId}/records`
@@ -232,12 +254,13 @@ export const SofascoreDashboard: React.FC<SofascoreDashboardProps> = ({
         } else {
           setSelectedEscalations([]);
         }
-      } catch {
+      } catch (err) {
+        if (handlePossibleAuthError(err)) return;
         setSelectedSessionRecords([]);
         setSelectedEscalations([]);
       }
     },
-    [isStaffOrAdmin]
+    [isStaffOrAdmin, handlePossibleAuthError]
   );
 
   useEffect(() => {

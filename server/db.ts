@@ -1,7 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import mysql, { type Pool, type PoolConnection, type RowDataPacket } from 'mysql2/promise';
 
 export interface StoredUser {
@@ -197,12 +197,29 @@ export interface PresenceStore {
 }
 
 type SqlParam = string | number | null;
-type DbEngine = 'mysql' | 'sqlite';
+type DbEngine = 'mysql' | 'sqlite' | 'json';
+
+interface SqliteStatementLike {
+  all: (...params: SqlParam[]) => unknown[];
+  run: (...params: SqlParam[]) => unknown;
+}
+
+interface SqliteDatabaseLike {
+  exec: (sql: string) => void;
+  prepare: (sql: string) => SqliteStatementLike;
+}
 
 let activeEngine: DbEngine = 'sqlite';
 let mysqlPool: Pool | null = null;
-let sqliteDb: DatabaseSync | null = null;
+let sqliteDb: SqliteDatabaseLike | null = null;
+let jsonStorePath: string | null = null;
+let memoryJsonStore: PresenceStore | null = null;
+let dbSessionSecret: string | null = null;
 let writeChain: Promise<void> = Promise.resolve();
+
+export function getDbSessionSecret(): string | null {
+  return dbSessionSecret;
+}
 
 function getSafeDbName(): string {
   const raw = (process.env.DB_NAME || process.env.MYSQL_DATABASE || 'udsm_presence').trim();
@@ -222,14 +239,21 @@ function getDbConfig() {
   };
 }
 
-function resolveWritableDataDir(): string {
+function resolveWritableDataDir(): string | null {
   const localDir = path.resolve(process.cwd(), 'data');
   try {
     fs.mkdirSync(localDir, { recursive: true });
     fs.accessSync(localDir, fs.constants.W_OK);
     return localDir;
   } catch {
-    return path.join(os.tmpdir(), 'udsm-presence-data');
+    const tmpDir = path.join(os.tmpdir(), 'udsm-presence-data');
+    try {
+      fs.mkdirSync(tmpDir, { recursive: true });
+      fs.accessSync(tmpDir, fs.constants.W_OK);
+      return tmpDir;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -377,6 +401,10 @@ const MYSQL_SCHEMA_STATEMENTS: string[] = [
     exam_eligibility_threshold INT NOT NULL,
     updated_by VARCHAR(255) NOT NULL,
     updated_at VARCHAR(64) NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS app_meta (
+    meta_key VARCHAR(64) NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
@@ -526,6 +554,10 @@ const SQLITE_SCHEMA_STATEMENTS: string[] = [
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS app_meta (
+    meta_key TEXT NOT NULL PRIMARY KEY,
+    meta_value TEXT NOT NULL
+  )`,
 ];
 
 async function connectMySql(): Promise<Pool | null> {
@@ -590,23 +622,62 @@ async function connectMySql(): Promise<Pool | null> {
   }
 }
 
-function connectSqlite(): DatabaseSync {
-  const dir = resolveWritableDataDir();
-  fs.mkdirSync(dir, { recursive: true });
-  const dbPath = path.join(dir, 'udsm_presence.db');
-  const db = new DatabaseSync(dbPath);
-  for (const stmt of SQLITE_SCHEMA_STATEMENTS) {
-    db.exec(stmt);
+async function connectSqlite(): Promise<SqliteDatabaseLike | null> {
+  try {
+    const dir = resolveWritableDataDir();
+    if (!dir) return null;
+    fs.mkdirSync(dir, { recursive: true });
+    const dbPath = path.join(dir, 'udsm_presence.db');
+    const sqliteModuleName = 'node:sqlite';
+    const sqliteMod = (await import(/* @vite-ignore */ sqliteModuleName)) as {
+      DatabaseSync: new (file: string) => SqliteDatabaseLike;
+    };
+    const db = new sqliteMod.DatabaseSync(dbPath);
+    for (const stmt of SQLITE_SCHEMA_STATEMENTS) {
+      db.exec(stmt);
+    }
+    const cols = db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+    if (!colNames.has('verification_token_hash')) {
+      db.exec(`ALTER TABLE users ADD COLUMN verification_token_hash TEXT NULL`);
+    }
+    if (!colNames.has('staff_id')) {
+      db.exec(`ALTER TABLE users ADD COLUMN staff_id TEXT NULL`);
+    }
+    return db;
+  } catch {
+    return null;
   }
-  const cols = db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>;
-  const colNames = new Set(cols.map((c) => c.name));
-  if (!colNames.has('verification_token_hash')) {
-    db.exec(`ALTER TABLE users ADD COLUMN verification_token_hash TEXT NULL`);
+}
+
+async function loadOrCreateSessionSecret(): Promise<string> {
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    if (activeEngine === 'mysql' && mysqlPool) {
+      await mysqlPool.execute(
+        `INSERT IGNORE INTO app_meta (meta_key, meta_value) VALUES (?, ?)`,
+        ['session_secret', generated]
+      );
+      const [rows] = await mysqlPool.query<RowDataPacket[]>(
+        `SELECT meta_value FROM app_meta WHERE meta_key = 'session_secret' LIMIT 1`
+      );
+      const val = rows[0]?.meta_value ? String(rows[0].meta_value).trim() : '';
+      return val.length >= 32 ? val : generated;
+    }
+    if (activeEngine === 'sqlite' && sqliteDb) {
+      sqliteDb
+        .prepare(`INSERT OR IGNORE INTO app_meta (meta_key, meta_value) VALUES (?, ?)`)
+        .run('session_secret', generated);
+      const rows = sqliteDb
+        .prepare(`SELECT meta_value FROM app_meta WHERE meta_key = 'session_secret' LIMIT 1`)
+        .all() as Array<{ meta_value?: string }>;
+      const val = rows[0]?.meta_value ? String(rows[0].meta_value).trim() : '';
+      return val.length >= 32 ? val : generated;
+    }
+  } catch {
+    // Fall back to generated secret if meta query fails
   }
-  if (!colNames.has('staff_id')) {
-    db.exec(`ALTER TABLE users ADD COLUMN staff_id TEXT NULL`);
-  }
-  return db;
+  return generated;
 }
 
 async function queryAll(sql: string): Promise<Record<string, unknown>[]> {
@@ -895,7 +966,7 @@ async function writeStoreInTransaction(store: PresenceStore): Promise<void> {
     return;
   }
 
-  if (sqliteDb) {
+  if (activeEngine === 'sqlite' && sqliteDb) {
     sqliteDb.exec('BEGIN');
     try {
       await runOps((sql, params = []) => {
@@ -910,10 +981,31 @@ async function writeStoreInTransaction(store: PresenceStore): Promise<void> {
       }
       throw err;
     }
+    return;
+  }
+
+  memoryJsonStore = store;
+  if (jsonStorePath) {
+    try {
+      fs.writeFileSync(jsonStorePath, JSON.stringify(store), 'utf8');
+    } catch {
+      // Keep in-memory store if filesystem is read-only
+    }
   }
 }
 
 async function readStoreFromDb(defaultSettings: StoredSettings): Promise<PresenceStore | null> {
+  if (activeEngine === 'json') {
+    if (memoryJsonStore) return memoryJsonStore;
+    if (jsonStorePath && fs.existsSync(jsonStorePath)) {
+      try {
+        return JSON.parse(fs.readFileSync(jsonStorePath, 'utf8')) as PresenceStore;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
   const [
     userRows,
     bioRows,
@@ -1204,9 +1296,18 @@ export async function initializeDatabase(
     mysqlPool = pool;
     activeEngine = 'mysql';
   } else {
-    sqliteDb = connectSqlite();
-    activeEngine = 'sqlite';
+    const sqlite = await connectSqlite();
+    if (sqlite) {
+      sqliteDb = sqlite;
+      activeEngine = 'sqlite';
+    } else {
+      activeEngine = 'json';
+      const writableDir = resolveWritableDataDir();
+      jsonStorePath = writableDir ? path.join(writableDir, 'presence_store.json') : null;
+    }
   }
+
+  dbSessionSecret = await loadOrCreateSessionSecret();
 
   const initial = createInitialStore();
   const existing = await readStoreFromDb(initial.settings);

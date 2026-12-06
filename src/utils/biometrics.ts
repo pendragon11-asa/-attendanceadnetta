@@ -16,24 +16,60 @@ export interface LivenessChallenge {
 export const LIVENESS_CHALLENGES: LivenessChallenge[] = [
   {
     id: 'head-turn',
-    prompt: 'Turn head slightly left then center',
-    instruction: 'Move your face gently within the blue frame to confirm live presence.',
+    prompt: 'Turn head slightly left, then back to center',
+    instruction: 'Perform a slow, smooth head turn while AI scans 3 frames.',
   },
   {
     id: 'blink-hold',
-    prompt: 'Blink twice naturally',
-    instruction: 'Look straight into the camera and blink naturally while keeping centered.',
+    prompt: 'Turn slightly right, then look center and blink',
+    instruction: 'Keep your face inside the frame as AI verifies live movement.',
   },
   {
     id: 'nod-gentle',
-    prompt: 'Give a slight nod forward',
-    instruction: 'Tilt your chin slightly down and back up to verify a live person.',
+    prompt: 'Give a clear nod forward and back up',
+    instruction: 'Tilt your chin smoothly down and up for AI movement verification.',
   },
 ];
 
 export function pickRandomLivenessChallenge(): LivenessChallenge {
   const index = Math.floor(Math.random() * LIVENESS_CHALLENGES.length);
   return LIVENESS_CHALLENGES[index];
+}
+
+/**
+ * Captures a compact transient JPEG snapshot (320x240) from the live video
+ * element for server-side AI face movement detection. Discarded after analysis.
+ */
+export function captureVideoSnapshot(video: HTMLVideoElement): string | null {
+  if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+    return null;
+  }
+  const width = 320;
+  const height = 240;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const targetRatio = width / height;
+  const sourceRatio = vw / vh;
+  let sx = 0;
+  let sy = 0;
+  let sw = vw;
+  let sh = vh;
+  if (sourceRatio > targetRatio) {
+    sw = vh * targetRatio;
+    sx = (vw - sw) / 2;
+  } else {
+    sh = vw / targetRatio;
+    sy = (vh - sh) / 2;
+  }
+
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', 0.72);
 }
 
 /**

@@ -2,6 +2,7 @@ export const SUPER_ADMIN_EMAIL = 'anuarisaidi11@gmail.com';
 
 // Held strictly in JS memory (never localStorage or sessionStorage)
 let authBearerToken: string | null = null;
+let unauthorizedHandler: ((message: string) => void) | null = null;
 
 export function setAuthToken(token: string | null) {
   authBearerToken = token;
@@ -9,6 +10,10 @@ export function setAuthToken(token: string | null) {
 
 export function getAuthToken(): string | null {
   return authBearerToken;
+}
+
+export function setUnauthorizedHandler(handler: ((message: string) => void) | null) {
+  unauthorizedHandler = handler;
 }
 
 export async function apiRequest<T>(
@@ -19,6 +24,7 @@ export async function apiRequest<T>(
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
+  const hadAuthToken = Boolean(authBearerToken);
   if (authBearerToken) {
     headers.set('Authorization', `Bearer ${authBearerToken}`);
   }
@@ -44,6 +50,10 @@ export async function apiRequest<T>(
       (res.status === 404
         ? 'API endpoint unavailable (404). Ensure the Express backend server is running.'
         : `Request failed (${res.status})`);
+    if (res.status === 401 && hadAuthToken) {
+      authBearerToken = null;
+      unauthorizedHandler?.(message);
+    }
     const err = new Error(message) as Error & {
       status?: number;
       data?: unknown;

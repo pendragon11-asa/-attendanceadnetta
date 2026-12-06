@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   MailCheck,
   RefreshCw,
@@ -8,7 +8,7 @@ import {
   Send,
   CheckCircle2,
 } from 'lucide-react';
-import { apiRequest, setAuthToken } from './lib/api';
+import { apiRequest, setAuthToken, setUnauthorizedHandler } from './lib/api';
 import {
   connectGmailAccount,
   disconnectGmailAccount,
@@ -59,6 +59,21 @@ function AppShell() {
       // Keep default settings if fetch fails
     }
   };
+
+  const handleSessionExpired = useCallback((message?: string) => {
+    setAuthToken(null);
+    setProfile(null);
+    setPendingVerifyEmail(null);
+    setPendingLoginUsername(null);
+    setVerificationCode('');
+    setVerificationPreviewUrl(null);
+    setAuthError(message || 'Your session expired. Please sign in again.');
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(handleSessionExpired);
+    return () => setUnauthorizedHandler(null);
+  }, [handleSessionExpired]);
 
   useEffect(() => {
     const unsubscribe = initGmailAuth((state) => {
@@ -175,6 +190,7 @@ function AppShell() {
         gmailDelivered?: boolean;
         gmailSender?: string | null;
         smtpConfigured: boolean;
+        smtpFallbackUsed?: boolean;
         previewUrl: string | null;
       }>('/api/auth/signup', {
         method: 'POST',
@@ -189,9 +205,11 @@ function AppShell() {
           ? `An activation verification link has been sent via Gmail (${res.gmailSender || 'your Google account'}) to ${res.email}. Open your Gmail or click "Check Gmail & Activate Now" below.`
           : res.smtpConfigured
             ? `A verification link and 6-digit backup code have been emailed to ${res.email}.`
-            : res.previewUrl
-              ? `An activation link and 6-digit code were sent to the Ethereal test inbox for ${res.email}. Connect Gmail or open the inbox preview below.`
-              : `Account created for ${res.email}. Connect your Gmail account below to send and click your activation link directly.`
+            : res.smtpFallbackUsed && res.previewUrl
+              ? `SMTP login failed (use a 16-character Gmail App Password in Secrets or connect Google below). Meanwhile, your activation link and code were sent to the Ethereal preview inbox below.`
+              : res.previewUrl
+                ? `An activation link and 6-digit code were sent to the Ethereal test inbox for ${res.email}. Connect Gmail or open the inbox preview below.`
+                : `Account created for ${res.email}. Connect your Gmail account below to send and click your activation link directly.`
       );
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to create account.');
@@ -346,6 +364,7 @@ function AppShell() {
         gmailDelivered?: boolean;
         gmailSender?: string | null;
         smtpConfigured?: boolean;
+        smtpFallbackUsed?: boolean;
         previewUrl?: string | null;
       }>('/api/auth/resend-verification', {
         method: 'POST',
@@ -360,9 +379,11 @@ function AppShell() {
           ? `A fresh activation link was sent via Gmail (${res.gmailSender || 'your Google account'}) to ${pendingVerifyEmail}.`
           : res.smtpConfigured
             ? `A fresh verification link and 6-digit code have been sent to ${pendingVerifyEmail}.`
-            : res.previewUrl
-              ? `A fresh verification link and code were sent to the Ethereal test inbox for ${pendingVerifyEmail}.`
-              : `Verification link regenerated for ${pendingVerifyEmail}. Connect Gmail to deliver directly to your inbox.`
+            : res.smtpFallbackUsed && res.previewUrl
+              ? `SMTP login failed (check your Gmail App Password in Secrets or connect Google above). A fresh link and code were sent to the Ethereal preview inbox below.`
+              : res.previewUrl
+                ? `A fresh verification link and code were sent to the Ethereal test inbox for ${pendingVerifyEmail}.`
+                : `Verification link regenerated for ${pendingVerifyEmail}. Connect Gmail to deliver directly to your inbox.`
       );
     } catch (err) {
       setVerificationNote(err instanceof Error ? err.message : 'Unable to resend link.');
@@ -674,6 +695,7 @@ function AppShell() {
       onProfileUpdated={(patch) =>
         setProfile((prev) => (prev ? { ...prev, ...patch } : prev))
       }
+      onSessionExpired={handleSessionExpired}
       onSignOut={handleSignOut}
     />
   );

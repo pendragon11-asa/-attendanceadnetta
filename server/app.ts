@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import nodemailer, { type Transporter } from 'nodemailer';
 import {
+  getDbSessionSecret,
   initializeDatabase,
   persistStoreToDatabase,
   type PresenceStore,
@@ -23,10 +25,15 @@ import {
 
 export const PORT = Number(process.env.PORT || 3000);
 const SUPER_ADMIN_EMAIL = 'anuarisaidi11@gmail.com';
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  return getDbSessionSecret() || EPHEMERAL_SESSION_SECRET;
+}
 
 function resolveWritableDataDir(): string {
   const localDir = path.resolve(process.cwd(), 'data');
@@ -96,9 +103,14 @@ let dbInitPromise: Promise<void> | null = null;
 
 export function initDatabase(): Promise<void> {
   if (!dbInitPromise) {
-    dbInitPromise = initializeDatabase(createInitialStore, STORE_PATH).then((loaded) => {
-      store = loaded;
-    });
+    dbInitPromise = initializeDatabase(createInitialStore, STORE_PATH)
+      .then((loaded) => {
+        store = loaded;
+      })
+      .catch((err) => {
+        dbInitPromise = null;
+        throw err;
+      });
   }
   return dbInitPromise;
 }
@@ -134,22 +146,24 @@ function verifyCodeHash(code: string, expectedHash?: string, expiresAt?: number)
 }
 
 function signSessionToken(uid: string): string {
+  const secret = getSessionSecret();
   const payload = Buffer.from(
     JSON.stringify({ uid, exp: Date.now() + 1000 * 60 * 60 * 24 * 7 })
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(payload)
     .digest('base64url');
   return `${payload}.${sig}`;
 }
 
 function verifySessionToken(token: string): string | null {
+  const secret = getSessionSecret();
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(payload)
     .digest('base64url');
   const sigBuf = Buffer.from(sig);
@@ -166,6 +180,97 @@ function verifySessionToken(token: string): string | null {
   } catch {
     return null;
   }
+}
+
+interface MovementProofClaims {
+  purpose: 'ai_face_movement';
+  uid: string;
+  mode: 'enroll' | 'checkin';
+  direction: string;
+  confidence: number;
+  exp: number;
+}
+
+function signMovementProofToken(opts: {
+  uid: string;
+  mode: 'enroll' | 'checkin';
+  direction: string;
+  confidence: number;
+}): string {
+  const secret = getSessionSecret();
+  const claims: MovementProofClaims = {
+    purpose: 'ai_face_movement',
+    uid: opts.uid,
+    mode: opts.mode,
+    direction: opts.direction.slice(0, 64),
+    confidence: Math.max(0, Math.min(100, Math.round(opts.confidence))),
+    exp: Date.now() + 1000 * 60 * 3,
+  };
+  const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyMovementProofToken(
+  token: string | undefined,
+  expectedUid: string,
+  expectedMode: 'enroll' | 'checkin'
+): MovementProofClaims | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const secret = getSessionSecret();
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf8')
+    ) as MovementProofClaims;
+    if (
+      decoded.purpose !== 'ai_face_movement' ||
+      decoded.uid !== expectedUid ||
+      decoded.mode !== expectedMode ||
+      Date.now() > decoded.exp
+    ) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function createGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function parseDataUrlImage(dataUrl: string): { mimeType: string; data: string } | null {
+  if (typeof dataUrl !== 'string' || dataUrl.length > 450_000) return null;
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(
+    dataUrl.trim()
+  );
+  if (!match) return null;
+  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  return { mimeType, data: match[2] };
 }
 
 function sanitizeUser(u: StoredUser) {
@@ -240,11 +345,19 @@ function escapeHtml(text: string): string {
 }
 
 function resolveAppOrigin(req: Request): string {
+  const forwardedProto =
+    typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+      : req.protocol;
+  const forwardedHost =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : req.get('host');
   const candidates = [
     typeof req.headers.origin === 'string' ? req.headers.origin : '',
     typeof req.headers.referer === 'string' ? req.headers.referer : '',
     process.env.APP_URL || '',
-    `${req.protocol}://${req.get('host') || `localhost:${PORT}`}`,
+    `${forwardedProto || 'http'}://${forwardedHost || `localhost:${PORT}`}`,
   ];
   for (const candidate of candidates) {
     if (!candidate.trim()) continue;
@@ -263,28 +376,17 @@ function resolveAppOrigin(req: Request): string {
 // Nodemailer transport (real SMTP when configured, free Ethereal test transport otherwise)
 let cachedEtherealTransporter: Transporter | null = null;
 function hasRealSmtp(): boolean {
-  return Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-  );
+  const host = process.env.SMTP_HOST?.trim() || '';
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = process.env.SMTP_USER?.trim() || '';
+  const pass = process.env.SMTP_PASS?.trim() || '';
+  if (!host || !user || !pass) return false;
+  // Ignore non-SMTP database ports accidentally entered into SMTP_PORT
+  if (port === 3306 || port === 5432) return false;
+  return true;
 }
 
-async function getMailer(): Promise<{ transporter: Transporter; isEthereal: boolean }> {
-  if (hasRealSmtp()) {
-    return {
-      transporter: nodemailer.createTransport({
-        host: process.env.SMTP_HOST!.trim(),
-        port: Number(process.env.SMTP_PORT || 587),
-        secure: Number(process.env.SMTP_PORT || 587) === 465,
-        auth: {
-          user: process.env.SMTP_USER!.trim(),
-          pass: process.env.SMTP_PASS!.trim(),
-        },
-      }),
-      isEthereal: false,
-    };
-  }
+async function getEtherealMailer(): Promise<Transporter> {
   if (!cachedEtherealTransporter) {
     const testAccount = await nodemailer.createTestAccount();
     cachedEtherealTransporter = nodemailer.createTransport({
@@ -297,7 +399,20 @@ async function getMailer(): Promise<{ transporter: Transporter; isEthereal: bool
       },
     });
   }
-  return { transporter: cachedEtherealTransporter, isEthereal: true };
+  return cachedEtherealTransporter;
+}
+
+function getRealSmtpMailer(): Transporter {
+  const port = Number(process.env.SMTP_PORT || 587);
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST!.trim(),
+    port,
+    secure: port === 465,
+    auth: {
+      user: process.env.SMTP_USER!.trim(),
+      pass: process.env.SMTP_PASS!.trim(),
+    },
+  });
 }
 
 async function sendViaGmailApi(
@@ -368,17 +483,17 @@ async function sendVerificationOrResetEmail(opts: {
   subject: string;
   text: string;
   html: string;
-}): Promise<{ delivered: boolean; previewUrl: string | null }> {
-  try {
+}): Promise<{ delivered: boolean; previewUrl: string | null; smtpFallbackUsed: boolean }> {
+  const from =
+    process.env.SMTP_FROM?.trim() ||
+    process.env.SMTP_USER?.trim() ||
+    'UDSM Presence <no-reply@udsm-presence.local>';
+
+  const sendWithTimeout = async (transporter: Transporter, isEthereal: boolean) => {
     const timeoutPromise = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('Mail transport timeout')), 5000)
     );
-    const sendTask = (async () => {
-      const { transporter, isEthereal } = await getMailer();
-      const from =
-        process.env.SMTP_FROM?.trim() ||
-        process.env.SMTP_USER?.trim() ||
-        'UDSM Presence <no-reply@udsm-presence.local>';
+    const sendTask = async () => {
       const info = await transporter.sendMail({
         from,
         to: opts.to,
@@ -388,11 +503,34 @@ async function sendVerificationOrResetEmail(opts: {
       });
       const preview = isEthereal ? nodemailer.getTestMessageUrl(info) || null : null;
       return { delivered: true, previewUrl: preview };
-    })();
-    return await Promise.race([sendTask, timeoutPromise]);
+    };
+    return await Promise.race([sendTask(), timeoutPromise]);
+  };
+
+  let smtpFallbackUsed = false;
+  if (hasRealSmtp()) {
+    try {
+      const res = await sendWithTimeout(getRealSmtpMailer(), false);
+      return { ...res, smtpFallbackUsed: false };
+    } catch (err) {
+      smtpFallbackUsed = true;
+      console.warn(
+        'SMTP delivery failed, falling back to Ethereal preview:',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  try {
+    const ethereal = await getEtherealMailer();
+    const res = await sendWithTimeout(ethereal, true);
+    return { ...res, smtpFallbackUsed };
   } catch (err) {
-    console.error('Mail transport error:', err);
-    return { delivered: false, previewUrl: null };
+    console.warn(
+      'Ethereal fallback mail unavailable:',
+      err instanceof Error ? err.message : String(err)
+    );
+    return { delivered: false, previewUrl: null, smtpFallbackUsed };
   }
 }
 
@@ -636,6 +774,14 @@ function resolveSpringBootBaseUrl(): URL | null {
 }
 
 export const app = express();
+app.set('trust proxy', 1);
+app.use((req, _res, next) => {
+  const typed = req as Request & { _body?: boolean };
+  if (typed.body !== undefined && typed.readableEnded && !typed._body) {
+    typed._body = true;
+  }
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 app.use('/api', async (req, res, next) => {
   const springBase = resolveSpringBootBaseUrl();
@@ -911,6 +1057,8 @@ app.post('/api/auth/signup', async (req, res) => {
   let gmailDelivered = false;
   let gmailSender: string | null = null;
   let previewUrl: string | null = null;
+  let smtpDelivered = false;
+  let smtpFallbackUsed = false;
 
   if (gmailToken) {
     const gmailRes = await sendViaGmailApi(gmailToken, {
@@ -927,6 +1075,8 @@ app.post('/api/auth/signup', async (req, res) => {
       ...emailBodies,
     });
     previewUrl = mailResult.previewUrl;
+    smtpFallbackUsed = mailResult.smtpFallbackUsed;
+    smtpDelivered = mailResult.delivered && !mailResult.previewUrl;
   }
 
   res.status(201).json({
@@ -936,7 +1086,8 @@ app.post('/api/auth/signup', async (req, res) => {
     role: chosenRole,
     gmailDelivered,
     gmailSender,
-    smtpConfigured: hasRealSmtp(),
+    smtpConfigured: smtpDelivered,
+    smtpFallbackUsed,
     previewUrl,
   });
 });
@@ -1029,6 +1180,8 @@ app.post('/api/auth/resend-verification', async (req, res) => {
   let gmailDelivered = false;
   let gmailSender: string | null = null;
   let previewUrl: string | null = null;
+  let smtpDelivered = false;
+  let smtpFallbackUsed = false;
 
   if (gmailToken) {
     const gmailRes = await sendViaGmailApi(gmailToken, {
@@ -1045,13 +1198,16 @@ app.post('/api/auth/resend-verification', async (req, res) => {
       ...emailBodies,
     });
     previewUrl = mailResult.previewUrl;
+    smtpFallbackUsed = mailResult.smtpFallbackUsed;
+    smtpDelivered = mailResult.delivered && !mailResult.previewUrl;
   }
 
   res.json({
     ok: true,
     gmailDelivered,
     gmailSender,
-    smtpConfigured: hasRealSmtp(),
+    smtpConfigured: smtpDelivered,
+    smtpFallbackUsed,
     previewUrl,
   });
 });
@@ -1184,6 +1340,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
   const cleanEmail = (email || '').trim().toLowerCase();
   const user = findUserByEmail(cleanEmail);
 
+  let smtpDelivered = false;
+  let smtpFallbackUsed = false;
   if (user) {
     const code = String(crypto.randomInt(100000, 999999));
     user.resetCodeHash = hashCode(code);
@@ -1196,6 +1354,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       text: `Your password reset code is ${code}. It expires in 30 minutes.`,
       html: `<div style="font-family:sans-serif;padding:16px"><h2>Password Reset</h2><p>Use this code within 30 minutes to reset your UDSM Presence password:</p><p style="font-size:28px;font-weight:700;letter-spacing:4px;color:#EA580C">${code}</p></div>`,
     });
+    smtpFallbackUsed = mailResult.smtpFallbackUsed;
+    smtpDelivered = mailResult.delivered && !mailResult.previewUrl;
     if (mailResult.previewUrl) {
       console.log(`Password reset preview URL for ${user.email}: ${mailResult.previewUrl}`);
     }
@@ -1203,10 +1363,13 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 
   res.json({
     ok: true,
-    smtpConfigured: hasRealSmtp(),
-    message: hasRealSmtp()
+    smtpConfigured: smtpDelivered,
+    smtpFallbackUsed,
+    message: smtpDelivered
       ? `If an account exists for ${cleanEmail}, a 6-digit password reset code has been sent to your email.`
-      : `Password reset code generated for ${cleanEmail}. Configure SMTP credentials in Secrets to deliver reset codes directly to external inboxes.`,
+      : smtpFallbackUsed
+        ? `SMTP credentials were rejected by the mail server (use a Google App Password in Secrets). A test reset email was generated on the server preview.`
+        : `Password reset code generated for ${cleanEmail}. Configure valid SMTP credentials (such as a Google App Password) in Secrets to deliver reset codes to external inboxes.`,
   });
 });
 
@@ -1984,6 +2147,177 @@ app.get('/api/biometrics/me', requireAuth, (req: AuthedRequest, res) => {
   res.json(tpl);
 });
 
+app.post('/api/biometrics/verify-movement', requireAuth, async (req: AuthedRequest, res) => {
+  const actor = req.authUser!;
+  if (actor.role !== 'student') {
+    res.status(403).json({ error: 'AI face movement detection is reserved for student accounts.' });
+    return;
+  }
+  if (actor.status !== 'active') {
+    res.status(403).json({
+      error: 'Your student account must be approved by an administrator before biometric verification.',
+    });
+    return;
+  }
+
+  const { mode, challengePrompt, frames } = req.body as {
+    mode?: 'enroll' | 'checkin';
+    challengePrompt?: string;
+    frames?: string[];
+  };
+
+  const normalizedMode = mode === 'enroll' || mode === 'checkin' ? mode : null;
+  if (!normalizedMode) {
+    res.status(400).json({ error: 'Verification mode must be "enroll" or "checkin".' });
+    return;
+  }
+  if (!Array.isArray(frames) || frames.length !== 3) {
+    res.status(400).json({ error: 'Exactly 3 sequential camera frames are required for AI movement detection.' });
+    return;
+  }
+
+  const parsedParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+  for (const frame of frames) {
+    const img = parseDataUrlImage(frame);
+    if (!img) {
+      res.status(400).json({ error: 'Invalid camera frame encoding. Please recapture your face sequence.' });
+      return;
+    }
+    parsedParts.push({ inlineData: img });
+  }
+
+  const ai = createGeminiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'Gemini AI API key is not configured on the server. Check GEMINI_API_KEY in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const cleanChallenge = (
+    challengePrompt ||
+    (normalizedMode === 'enroll'
+      ? 'Center face, turn slightly left, then turn slightly right'
+      : 'Perform natural head movement toward camera')
+  )
+    .trim()
+    .slice(0, 180);
+
+  const instructionText =
+    `You are a strict biometric anti-spoofing and face movement detector for university student attendance.\n` +
+    `You are inspecting 3 sequential camera frames (Frame 1 -> Frame 2 -> Frame 3) captured about 0.5 seconds apart.\n` +
+    `Mode: ${normalizedMode === 'enroll' ? 'Face Registration (multi-angle pose movement)' : 'Live Attendance Check-in'}.\n` +
+    `Expected movement prompt: "${cleanChallenge}".\n` +
+    `Evaluate:\n` +
+    `1. faceDetected: Is a clear human face clearly visible in all 3 frames?\n` +
+    `2. singleFaceOnly: Is there only ONE person/face in the foreground (false if multiple faces or blocked)?\n` +
+    `3. movementDetected: Did the person's head pose, eye blink, nod, or facial orientation visibly move across the 3 frames (not an identical frozen or static image)?\n` +
+    `4. isLivePerson: Does this appear to be a real live person in front of a camera rather than a static printed photo, cutout, or phone/monitor replay screen?\n` +
+    `5. movementDirection: Short snake_case label describing detected movement (e.g. "head_turn_left_right", "head_nod", "blink_and_tilt", "static_or_none").\n` +
+    `6. confidence: Integer 0-100 representing confidence that a single live person performed real facial movement.\n` +
+    `7. reason: Concise, helpful 1-sentence student-facing summary of what was observed.`;
+
+  let rawText = '';
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [...parsedParts, { text: instructionText }],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            faceDetected: { type: Type.BOOLEAN },
+            singleFaceOnly: { type: Type.BOOLEAN },
+            movementDetected: { type: Type.BOOLEAN },
+            isLivePerson: { type: Type.BOOLEAN },
+            movementDirection: { type: Type.STRING },
+            confidence: { type: Type.INTEGER },
+            reason: { type: Type.STRING },
+          },
+          required: [
+            'faceDetected',
+            'singleFaceOnly',
+            'movementDetected',
+            'isLivePerson',
+            'movementDirection',
+            'confidence',
+            'reason',
+          ],
+        },
+      },
+    });
+    rawText = (response.text ?? '').trim();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('Gemini face movement verification error:', msg);
+    if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || msg.includes('403') || msg.includes('400')) {
+      res.status(502).json({
+        error: 'Gemini AI verification rejected credentials. Please check your GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+    if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
+      res.status(429).json({
+        error: 'AI verification quota temporarily reached. Please wait a moment and retry.',
+      });
+      return;
+    }
+    res.status(502).json({
+      error: 'AI face movement verification service failed to respond. Please retry.',
+    });
+    return;
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as {
+      faceDetected: boolean;
+      singleFaceOnly: boolean;
+      movementDetected: boolean;
+      isLivePerson: boolean;
+      movementDirection: string;
+      confidence: number;
+      reason: string;
+    };
+
+    const confidence = Math.max(0, Math.min(100, Math.round(Number(parsed.confidence) || 0)));
+    const direction = String(parsed.movementDirection || 'unknown').trim().slice(0, 64);
+    const verified = Boolean(
+      parsed.faceDetected &&
+        parsed.singleFaceOnly &&
+        parsed.movementDetected &&
+        parsed.isLivePerson &&
+        confidence >= 65
+    );
+
+    const movementProofToken = verified
+      ? signMovementProofToken({
+          uid: actor.uid,
+          mode: normalizedMode,
+          direction,
+          confidence,
+        })
+      : undefined;
+
+    res.json({
+      verified,
+      faceDetected: Boolean(parsed.faceDetected),
+      singleFaceOnly: Boolean(parsed.singleFaceOnly),
+      movementDetected: Boolean(parsed.movementDetected),
+      isLivePerson: Boolean(parsed.isLivePerson),
+      movementDirection: direction,
+      confidence,
+      reason: String(parsed.reason || (verified ? 'Live face movement verified.' : 'Movement check failed.')),
+      movementProofToken,
+    });
+  } catch {
+    res.status(502).json({ error: 'Unexpected response format from AI movement analyzer. Please retry.' });
+  }
+});
+
 app.post('/api/biometrics/enroll', requireAuth, async (req: AuthedRequest, res) => {
   const actor = req.authUser!;
   if (actor.role !== 'student') {
@@ -2000,13 +2334,21 @@ app.post('/api/biometrics/enroll', requireAuth, async (req: AuthedRequest, res) 
     res.status(400).json({ error: 'A valid student registration number is required for face registration.' });
     return;
   }
-  const { vector, templateHash, consentVersion } = req.body as {
+  const { vector, templateHash, consentVersion, movementProofToken } = req.body as {
     vector?: number[];
     templateHash?: string;
     consentVersion?: string;
+    movementProofToken?: string;
   };
   if (!Array.isArray(vector) || vector.length !== 64 || !templateHash) {
     res.status(400).json({ error: 'Valid 64-element numeric descriptor vector is required.' });
+    return;
+  }
+  const movementProof = verifyMovementProofToken(movementProofToken, actor.uid, 'enroll');
+  if (!movementProof) {
+    res.status(400).json({
+      error: 'AI face movement detection proof is required or expired. Please repeat face movement capture.',
+    });
     return;
   }
   const now = new Date().toISOString();
@@ -2031,7 +2373,7 @@ app.post('/api/biometrics/enroll', requireAuth, async (req: AuthedRequest, res) 
     actorRole: actor.role,
     action: 'face_enrolled',
     targetId: actor.uid,
-    details: `Enrolled 64-d numeric facial template (hash ${tpl.templateHash.slice(0, 12)}...). Raw frames discarded.`,
+    details: `Enrolled 64-d numeric facial template (hash ${tpl.templateHash.slice(0, 12)}...) with AI movement verified (${movementProof.direction}, ${movementProof.confidence}%). Raw frames discarded.`,
   });
   await persistStore();
   res.json({ ok: true, user: sanitizeUser(actor) });
@@ -2214,6 +2556,7 @@ app.post('/api/sessions/:id/checkin', requireAuth, async (req: AuthedRequest, re
     locationVerified,
     distanceMeters,
     livenessPassed,
+    movementProofToken,
   } = req.body as {
     faceMatchScore?: number;
     wifiSsid?: string;
@@ -2222,6 +2565,7 @@ app.post('/api/sessions/:id/checkin', requireAuth, async (req: AuthedRequest, re
     locationVerified?: boolean;
     distanceMeters?: number;
     livenessPassed?: boolean;
+    movementProofToken?: string;
   };
 
   if (store.settings.wifiNetworks.length === 0) {
@@ -2269,7 +2613,9 @@ app.post('/api/sessions/:id/checkin', requireAuth, async (req: AuthedRequest, re
     return;
   }
 
-  if (!livenessPassed || !locationVerified || Number(faceMatchScore || 0) < 65) {
+  const movementProof = verifyMovementProofToken(movementProofToken, actor.uid, 'checkin');
+
+  if (!livenessPassed || !locationVerified || !movementProof || Number(faceMatchScore || 0) < 65) {
     const nextCount = attemptState.attempts + 1;
     const escalated = nextCount >= 3;
     appendAudit({
@@ -2278,7 +2624,7 @@ app.post('/api/sessions/:id/checkin', requireAuth, async (req: AuthedRequest, re
       actorRole: actor.role,
       action: 'checkin_failed',
       targetId: `${session.id}/${actor.uid}`,
-      details: `Failed biometric check-in attempt ${nextCount}/3 for ${session.courseCode}.${escalated ? ' Flagged for lecturer manual review.' : ''}`,
+      details: `Failed biometric check-in attempt ${nextCount}/3 for ${session.courseCode}.${!movementProof ? ' AI face movement check missing or invalid.' : ''}${escalated ? ' Flagged for lecturer manual review.' : ''}`,
       oldValue: `attempt_${nextCount}`,
       newValue: escalated ? 'escalated_manual' : 'retry_allowed',
     });
@@ -2286,7 +2632,9 @@ app.post('/api/sessions/:id/checkin', requireAuth, async (req: AuthedRequest, re
     res.status(400).json({
       error: escalated
         ? 'Maximum 3 biometric attempts reached. Flagged for lecturer manual mark.'
-        : 'Biometric liveness or facial verification failed.',
+        : !movementProof
+          ? 'AI face movement verification is required or expired. Please retry the movement scan.'
+          : 'Biometric liveness or facial verification failed.',
       attempts: nextCount,
       escalated,
     });
@@ -2332,7 +2680,7 @@ app.post('/api/sessions/:id/checkin', requireAuth, async (req: AuthedRequest, re
     actorRole: actor.role,
     action: 'checkin_verified',
     targetId: session.id,
-    details: `Verified ${status.toUpperCase()} for ${session.courseCode} (${record.faceMatchScore}% match, Wi-Fi ${record.wifiSsid}).`,
+    details: `Verified ${status.toUpperCase()} for ${session.courseCode} (${record.faceMatchScore}% match, AI movement ${movementProof.direction} ${movementProof.confidence}%, Wi-Fi ${record.wifiSsid}).`,
     newValue: status,
   });
   await persistStore();

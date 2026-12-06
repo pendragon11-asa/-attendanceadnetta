@@ -22,7 +22,7 @@ import {
 import {
   analyzeVideoFrame,
   averageVectors,
-  computeMotionDelta,
+  captureVideoSnapshot,
   cosineSimilarityScore,
   hashTemplateVector,
   LivenessChallenge,
@@ -46,6 +46,18 @@ const ENROLL_ANGLES = [
   'Turn slightly right (about 15 degrees)',
 ];
 
+interface MovementVerifyResponse {
+  verified: boolean;
+  faceDetected: boolean;
+  singleFaceOnly: boolean;
+  movementDetected: boolean;
+  isLivePerson: boolean;
+  movementDirection: string;
+  confidence: number;
+  reason: string;
+  movementProofToken?: string;
+}
+
 export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps> = ({
   mode,
   profile,
@@ -62,14 +74,15 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>(
     mode === 'enroll'
-      ? 'Position your face inside the oval guide to begin multi-angle template capture.'
-      : 'Step 1: Verify Campus Wi-Fi & Location, then complete live facial verification.'
+      ? 'Position your face inside the oval guide. AI detects head movement across 3 poses.'
+      : 'Step 1: Verify Campus Wi-Fi & GPS Location, then run AI Face Movement Verification.'
   );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Enrollment state
   const [capturedVectors, setCapturedVectors] = useState<number[][]>([]);
+  const [capturedFrames, setCapturedFrames] = useState<string[]>([]);
   const [consentChecked, setConsentChecked] = useState(profile.consentAccepted);
 
   // Check-in state
@@ -87,7 +100,7 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
   const [challenge, setChallenge] = useState<LivenessChallenge>(() =>
     pickRandomLivenessChallenge()
   );
-  const [baselineGrid, setBaselineGrid] = useState<number[] | null>(null);
+  const [scanProgressLabel, setScanProgressLabel] = useState<string | null>(null);
   const [attempts, setAttempts] = useState(0);
   const [lockedForManual, setLockedForManual] = useState(false);
 
@@ -163,6 +176,7 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
       await apiRequest(`/api/biometrics/${profile.uid}`, { method: 'DELETE' });
       onProfileUpdated?.({ hasBiometricTemplate: false });
       setCapturedVectors([]);
+      setCapturedFrames([]);
       onSuccess('Your encrypted facial template was deleted as requested.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to delete facial template.');
@@ -185,18 +199,47 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
       return;
     }
 
+    const snapshot = captureVideoSnapshot(videoRef.current);
+    if (!snapshot) {
+      setErrorBanner('Unable to capture video frame. Ensure camera stream is active.');
+      return;
+    }
+
     const nextVectors = [...capturedVectors, analysis.vector];
+    const nextFrames = [...capturedFrames, snapshot];
     setCapturedVectors(nextVectors);
+    setCapturedFrames(nextFrames);
 
     if (nextVectors.length < 3) {
       setStatusMessage(
-        `Angle ${nextVectors.length} of 3 captured (brightness ${analysis.brightness}, sharpness ${analysis.contrast}). Next: ${ENROLL_ANGLES[nextVectors.length]}.`
+        `Pose ${nextVectors.length} of 3 captured (brightness ${analysis.brightness}, sharpness ${analysis.contrast}). Next: ${ENROLL_ANGLES[nextVectors.length]}.`
       );
       return;
     }
 
     setBusy(true);
+    setScanProgressLabel('AI analyzing face movement across 3 poses...');
+    setStatusMessage('AI is verifying real facial movement across your 3 captured angles...');
     try {
+      const aiRes = await apiRequest<MovementVerifyResponse>('/api/biometrics/verify-movement', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'enroll',
+          challengePrompt: ENROLL_ANGLES.join(' -> '),
+          frames: nextFrames,
+        }),
+      });
+
+      if (!aiRes.verified || !aiRes.movementProofToken) {
+        setCapturedVectors([]);
+        setCapturedFrames([]);
+        setErrorBanner(
+          `${aiRes.reason} (Detected: ${aiRes.movementDirection}, ${aiRes.confidence}% confidence). Please reset and move your head cleanly for each pose.`
+        );
+        setStatusMessage('AI movement check did not pass. Center your face to restart 3-pose capture.');
+        return;
+      }
+
       const mergedVector = averageVectors(nextVectors);
       const templateHash = await hashTemplateVector(mergedVector, profile.uid);
 
@@ -206,14 +249,20 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
           vector: mergedVector,
           templateHash,
           consentVersion: 'v1.0-PDPA-2022',
+          movementProofToken: aiRes.movementProofToken,
         }),
       });
 
       onProfileUpdated?.({ consentAccepted: true, hasBiometricTemplate: true });
-      onSuccess('Facial template enrolled securely. Raw camera frames were discarded.');
+      onSuccess(
+        `Facial template enrolled with AI face movement verified (${aiRes.movementDirection}, ${aiRes.confidence}%). Raw camera frames discarded.`
+      );
     } catch (err) {
+      setCapturedVectors([]);
+      setCapturedFrames([]);
       setErrorBanner(err instanceof Error ? err.message : 'Unable to save facial template.');
     } finally {
+      setScanProgressLabel(null);
       setBusy(false);
     }
   };
@@ -226,14 +275,8 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
       setPresenceResult(res);
       if (res.overallVerified) {
         setStatusMessage(
-          `Presence confirmed (${res.summary}). Now complete the liveness check below.`
+          `Presence confirmed (${res.summary}). Now follow "${challenge.prompt}" and click AI Movement Scan.`
         );
-        if (videoRef.current && cameraReady) {
-          const base = analyzeVideoFrame(videoRef.current);
-          if (base.ok) {
-            setBaselineGrid(base.rawGrid);
-          }
-        }
       } else {
         setErrorBanner(res.summary);
       }
@@ -257,36 +300,57 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
     setErrorBanner(null);
 
     try {
-      const liveFrame = analyzeVideoFrame(videoRef.current);
-      if (!liveFrame.ok) {
-        throw new Error(liveFrame.reason || 'Camera frame failed quality verification.');
+      const frames: string[] = [];
+      const vectors: number[][] = [];
+
+      for (let step = 0; step < 3; step++) {
+        if (step > 0) {
+          await new Promise((r) => setTimeout(r, 550));
+        }
+        if (!videoRef.current) {
+          throw new Error('Camera stream interrupted during movement capture.');
+        }
+        setScanProgressLabel(
+          `Capturing movement frame ${step + 1}/3 · ${challenge.prompt}`
+        );
+        setStatusMessage(
+          `AI Movement Scan (${step + 1}/3): ${challenge.prompt}`
+        );
+        const frameAnalysis = analyzeVideoFrame(videoRef.current);
+        if (!frameAnalysis.ok) {
+          throw new Error(frameAnalysis.reason || 'Keep your face clearly visible in good light.');
+        }
+        const snap = captureVideoSnapshot(videoRef.current);
+        if (!snap) {
+          throw new Error('Unable to capture live camera frame.');
+        }
+        frames.push(snap);
+        vectors.push(frameAnalysis.vector);
       }
 
-      let referenceGrid = baselineGrid;
-      if (!referenceGrid) {
-        referenceGrid = liveFrame.rawGrid;
-        await new Promise((r) => setTimeout(r, 420));
-        const followFrame = analyzeVideoFrame(videoRef.current);
-        if (!followFrame.ok) {
-          throw new Error(followFrame.reason || 'Keep your face visible during liveness check.');
-        }
-        const delta = computeMotionDelta(referenceGrid, followFrame.rawGrid);
-        if (delta < 0.8) {
-          throw new Error(
-            'Liveness check failed: no natural movement detected. Static photos are rejected.'
-          );
-        }
-      } else {
-        const delta = computeMotionDelta(referenceGrid, liveFrame.rawGrid);
-        if (delta < 0.6) {
-          throw new Error(
-            `Liveness check requires completing the prompt: "${challenge.prompt}".`
-          );
-        }
+      setScanProgressLabel('AI verifying live face movement...');
+      setStatusMessage('Analyzing sequential frames with AI face movement detection...');
+
+      const aiRes = await apiRequest<MovementVerifyResponse>('/api/biometrics/verify-movement', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'checkin',
+          challengePrompt: challenge.prompt,
+          frames,
+        }),
+      });
+
+      if (!aiRes.verified || !aiRes.movementProofToken) {
+        throw new Error(
+          `${aiRes.reason} (Confidence ${aiRes.confidence}% · ${aiRes.movementDirection}). Follow the movement prompt naturally.`
+        );
       }
 
+      setScanProgressLabel('Matching enrolled facial descriptor...');
       const tpl = await apiRequest<BiometricTemplate>('/api/biometrics/me');
-      const matchScore = cosineSimilarityScore(tpl.vector, liveFrame.vector);
+      const matchScore = Math.max(
+        ...vectors.map((vec) => cosineSimilarityScore(tpl.vector, vec))
+      );
 
       if (matchScore < 65) {
         throw new Error(
@@ -304,20 +368,26 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
           locationVerified: true,
           distanceMeters: presenceResult.distanceMeters,
           livenessPassed: true,
+          movementProofToken: aiRes.movementProofToken,
         }),
       });
 
       onSuccess(
-        `Check-in verified as ${saved.status.toUpperCase()} (${matchScore}% facial match · ${presenceResult.wifiSsid} · ${presenceResult.distanceMeters}m GPS).`
+        `Check-in verified as ${saved.status.toUpperCase()} (${matchScore}% face match · AI movement ${aiRes.confidence}% · ${presenceResult.wifiSsid} · ${presenceResult.distanceMeters}m GPS).`
       );
     } catch (err) {
       const typed = err as Error & { status?: number };
       const msg = typed instanceof Error ? typed.message : 'Verification failed.';
       setChallenge(pickRandomLivenessChallenge());
-      setBaselineGrid(null);
 
-      // Do not escalate Wi-Fi/GPS rejections (HTTP 403) into biometric manual fallback
-      if (typed.status !== 403) {
+      const isInfraError =
+        typed.status === 403 ||
+        typed.status === 429 ||
+        typed.status === 502 ||
+        typed.status === 503;
+
+      // Do not escalate Wi-Fi/GPS rejections or upstream AI service errors into biometric lockout
+      if (!isInfraError) {
         try {
           const tracked = await apiRequest<AttemptStatus>(
             `/api/sessions/${session.id}/checkin-failed`,
@@ -343,12 +413,13 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
             );
           }
         }
-      } else {
+      } else if (typed.status === 403) {
         setPresenceResult(null);
       }
 
       setErrorBanner(msg);
     } finally {
+      setScanProgressLabel(null);
       setBusy(false);
     }
   };
@@ -434,11 +505,21 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                 >
                   <div className="w-44 h-56 rounded-full border-2 border-dashed border-[#38BDF8] shadow-[0_0_0_9999px_rgba(10,15,26,0.42)]" />
                 </div>
+                <div className="absolute top-3 inset-x-4 flex items-center justify-between gap-2 pointer-events-none">
+                  <span className="text-[11px] font-semibold text-[#38BDF8] bg-[#0A0F1A]/80 border border-[#38BDF8]/35 px-2.5 py-1 rounded-md backdrop-blur-sm">
+                    AI Face Movement Detection Active
+                  </span>
+                  {scanProgressLabel && (
+                    <span className="text-[11px] font-medium text-white bg-[#0056D2]/85 border border-white/25 px-2.5 py-1 rounded-md backdrop-blur-sm truncate">
+                      {scanProgressLabel}
+                    </span>
+                  )}
+                </div>
                 <div className="absolute bottom-3 inset-x-4 flex items-center justify-between text-xs text-white bg-[#0A0F1A]/75 backdrop-blur-sm border border-white/15 px-3 py-2 rounded-lg">
                   <span className="font-medium truncate">
                     {mode === 'enroll'
                       ? ENROLL_ANGLES[Math.min(capturedVectors.length, 2)]
-                      : `Liveness Prompt: ${challenge.prompt}`}
+                      : `AI Movement Prompt: ${challenge.prompt}`}
                   </span>
                   <span className="font-mono-tabular text-[#FB923C] font-semibold shrink-0 ml-2">
                     {mode === 'enroll'
@@ -462,7 +543,7 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                   className="mt-0.5 w-4 h-4 accent-[#38BDF8]"
                 />
                 <span className="text-xs text-slate-200 leading-relaxed">
-                  I consent to creating an encrypted 64-number facial descriptor for attendance verification under UDSM policy and Tanzania PDPA 2022. Raw images are deleted immediately.
+                  I consent to creating an encrypted 64-number facial descriptor for attendance verification under UDSM policy and Tanzania PDPA 2022. Camera frames used for AI movement verification are discarded immediately.
                 </span>
               </label>
 
@@ -472,8 +553,9 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                     type="button"
                     onClick={() => {
                       setCapturedVectors([]);
+                      setCapturedFrames([]);
                       setErrorBanner(null);
-                      setStatusMessage('Reset angles. Center your face and capture angle 1 of 3.');
+                      setStatusMessage('Reset poses. Center your face and capture pose 1 of 3.');
                     }}
                     className="min-h-[44px] px-4 py-2 rounded-lg border border-white/25 bg-white/[0.06] text-sm font-semibold text-white hover:bg-white/15 flex items-center gap-2 cursor-pointer"
                   >
@@ -503,10 +585,10 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                   <Camera className="w-4 h-4" />
                   <span>
                     {busy
-                      ? 'Saving Encrypted Template...'
+                      ? 'Verifying AI Movement & Saving...'
                       : capturedVectors.length < 2
-                        ? `Capture Angle ${capturedVectors.length + 1} of 3`
-                        : 'Capture Final Angle & Save'}
+                        ? `Capture Pose ${capturedVectors.length + 1} of 3`
+                        : 'Capture Final Pose & Verify AI Movement'}
                   </span>
                 </button>
               </div>
@@ -598,16 +680,13 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                   type="button"
                   onClick={() => {
                     setChallenge(pickRandomLivenessChallenge());
-                    if (videoRef.current && cameraReady) {
-                      const snap = analyzeVideoFrame(videoRef.current);
-                      if (snap.ok) setBaselineGrid(snap.rawGrid);
-                    }
+                    setErrorBanner(null);
                   }}
-                  disabled={lockedForManual}
+                  disabled={lockedForManual || busy}
                   className="min-h-[44px] px-4 py-2 rounded-lg border border-white/25 bg-white/[0.06] text-sm font-semibold text-white hover:bg-white/15 flex items-center gap-2 cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4" />
-                  <span>New Liveness Prompt</span>
+                  <span>New Movement Prompt</span>
                 </button>
 
                 <button
@@ -621,8 +700,8 @@ export const VerificationTerminalModal: React.FC<VerificationTerminalModalProps>
                     {lockedForManual
                       ? 'Flagged for Lecturer Review'
                       : busy
-                        ? 'Verifying Liveness & Face...'
-                        : 'Verify Liveness & Mark Attendance'}
+                        ? 'Scanning AI Face Movement...'
+                        : 'AI Movement Scan & Mark Attendance'}
                   </span>
                 </button>
               </div>
